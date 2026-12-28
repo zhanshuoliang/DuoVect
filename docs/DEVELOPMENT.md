@@ -11,8 +11,8 @@
 **Prerequisites**: Node.js 20+, Rust stable (Windows requires WebView2 + MSVC Build Tools).
 
 ```powershell
-git clone https://github.com/zhanshuoliang/HopWay.git
-cd HopWay/app
+git clone https://github.com/zhanshuoliang/DuoVect.git
+cd DuoVect/app
 npm install
 npm run build
 npm run test:sites
@@ -52,7 +52,7 @@ Align and sign the APK using Android Build Tools (`zipalign -p -f 4` and `apksig
 
 ## OTA Update Manifest (`latest.json`)
 
-HopWay checks `https://github.com/zhanshuoliang/HopWay/releases/latest/download/latest.json` (preferring local proxy `:7897` with direct fallback) and verifies downloaded installers against SHA-256 before applying updates:
+HopWay checks `https://github.com/zhanshuoliang/DuoVect/releases/latest/download/latest.json` (preferring local proxy `:7897` with direct fallback) and verifies downloaded installers against SHA-256 before applying updates:
 
 - **Windows**: Downloads `HopWay-Win64.exe`, verifies SHA-256, replaces executable via detached script, and relaunches.
 - **macOS**: Downloads `HopWay-macOS-arm64.dmg`, verifies SHA-256, and opens the DMG installer.

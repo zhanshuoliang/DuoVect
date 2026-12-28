@@ -2485,7 +2485,7 @@ export function App() {
                     <input
                       className="m3-input mono"
                       style={{ flex: 1, fontSize: 12, padding: "6px 10px" }}
-                      placeholder="https://github.com/zhanshuoliang/HopWay/releases/latest/download/latest.json"
+                      placeholder="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/latest.json"
                       value={otaUrlInput}
                       onChange={(e) => setOtaUrlInput(e.target.value)}
                     />

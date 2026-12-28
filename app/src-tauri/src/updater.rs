@@ -11,7 +11,7 @@ use std::{
 };
 
 pub const DEFAULT_MANIFEST_URL: &str =
-    "https://github.com/zhanshuoliang/HopWay/releases/latest/download/latest.json";
+    "https://github.com/zhanshuoliang/DuoVect/releases/latest/download/latest.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
