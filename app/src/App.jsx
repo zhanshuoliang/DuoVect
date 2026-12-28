@@ -8,7 +8,7 @@ import {
   IconDeviceDesktop, IconExternalLink, IconFileText, IconFolder, IconFolderOpen, IconGauge,
   IconLoader2, IconLock, IconMinus, IconMoon, IconMoonFilled, IconPalette, IconPencil,
   IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlus, IconRefresh, IconSearch, IconSettings,
-  IconShieldCheck, IconSquare, IconStar, IconStarFilled, IconSun, IconSunFilled, IconTrash,
+  IconShieldCheck, IconSquare, IconStar, IconStarFilled, IconSun, IconSunFilled, IconTerminal2, IconTrash,
   IconWorld, IconX,
 } from "@tabler/icons-react";
 import "flag-icons/css/flag-icons.min.css";
@@ -311,6 +311,7 @@ export function App() {
   const [subModal, setSubModal] = useState(null);
   const [proxyModal, setProxyModal] = useState(null);
   const [appModal, setAppModal] = useState(null);
+  const [takeoverPrompt, setTakeoverPrompt] = useState(null);
 
   // Floating widget dock & expand state ("float" | "top" | "right" | "left")
   const [widgetDock, setWidgetDock] = useState("float");
@@ -621,16 +622,64 @@ export function App() {
     }).catch(() => {});
   };
 
-  const handleLaunchApp = (appId, url = null) => {
+  const handleLaunchApp = (appId, url = null, forceTakeover = false) => {
     if (!native) {
       showToast("预览模式：已安全启动受保护程序");
       return;
     }
+    setBusy(true);
+    invoke("launch_caged", { appId, url, forceTakeover })
+      .then(async (msg) => {
+        showToast(msg);
+        const next = await invoke("get_overview");
+        if (next && typeof next === "object" && next.store) setOverview(next);
+      })
+      .catch((err) => {
+        const text = String(err || "");
+        if (text.startsWith("ALREADY_RUNNING:")) {
+          setTakeoverPrompt({
+            appId,
+            url,
+            message: text.slice("ALREADY_RUNNING:".length),
+          });
+        } else {
+          showToast(text);
+        }
+      })
+      .finally(() => setBusy(false));
+  };
+
+  const handleCloseCagedApp = (appId) => {
+    if (!native) return;
     void runAction(async () => {
-      const msg = await invoke("launch_caged", { appId, url });
+      const msg = await invoke("close_caged_app", { appId });
       showToast(msg);
       return await invoke("get_overview");
-    }).catch(() => {});
+    });
+  };
+
+  const handleLaunchCagedTerminal = () => {
+    if (!native) {
+      showToast("预览模式：已打开受保护 CLI 终端");
+      return;
+    }
+    void runAction(async () => {
+      const msg = await invoke("launch_caged_terminal");
+      showToast(msg);
+      return await invoke("get_overview");
+    });
+  };
+
+  const handleCopyCliEnv = () => {
+    const port = overview.store.cagePort || 17899;
+    const isMac = overview.platform === "macos";
+    const cmd = isMac
+      ? `export HTTP_PROXY=http://127.0.0.1:${port} HTTPS_PROXY=http://127.0.0.1:${port} ALL_PROXY=http://127.0.0.1:${port} NO_PROXY=127.0.0.1,localhost,::1 NODE_USE_ENV_PROXY=1`
+      : `$env:HTTP_PROXY="http://127.0.0.1:${port}"; $env:HTTPS_PROXY="http://127.0.0.1:${port}"; $env:ALL_PROXY="http://127.0.0.1:${port}"; $env:NO_PROXY="127.0.0.1,localhost,::1"; $env:NODE_USE_ENV_PROXY="1"`;
+    navigator.clipboard?.writeText(cmd).then(
+      () => showToast(`已复制 CLI 门卫代理命令（:${port}）`),
+      () => showToast("复制失败，请手动复制端口 127.0.0.1:" + port)
+    );
   };
 
   const handleTestAllDelays = async () => {
@@ -1560,7 +1609,7 @@ export function App() {
             const aiApps = aiOrder
               .map((kind) => overview.store.cagedApps.find((a) => a.kind === kind))
               .filter(Boolean)
-              .concat(overview.store.cagedApps.filter((a) => a.kind === "ai_custom"));
+              .concat(overview.store.cagedApps.filter((a) => a.kind === "ai_custom" || a.kind === "custom"));
             const blocked = !overview.core.running || overview.gate.state !== "open";
             const hasLegacyRules = firewallRules.some((rule) =>
               /^HopWay-NetCage-(antigravity|claude-desktop|codex-desktop|devin-desktop|orca-desktop)-((Ext|LoopTcp|LoopUdp)-[0-9]+|pf)$/.test(rule.name));
@@ -1608,15 +1657,38 @@ export function App() {
                       门卫 127.0.0.1:{overview.store.cagePort} · {overview.gate.activeConnections} 条活跃连接
                     </div>
                   </div>
-                  <p className="m3-muted">从此页启动的应用使用上方的门卫代理。出口校验失败时，门卫会切断经过它的连接。</p>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                    <p className="m3-muted" style={{ margin: 0 }}>从此页启动的应用与终端均经过 Fail-Closed 门卫，出口漂移瞬间切断。</p>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        className="fc-btn tonal sm"
+                        disabled={busy || blocked}
+                        title={blocked ? gateVis.label : "打开已注入门卫代理的独立终端，可直接跑 claude / codex / gemini CLI"}
+                        onClick={handleLaunchCagedTerminal}
+                      >
+                        <IconTerminal2 size={15} stroke={1.9} />
+                        <span>打开受保护终端</span>
+                      </button>
+                      <button
+                        className="fc-btn outlined sm"
+                        title="复制 PowerShell / Bash 门卫环境变量命令"
+                        onClick={handleCopyCliEnv}
+                      >
+                        <IconCopy size={14} stroke={1.9} />
+                        <span>复制 CLI 代理</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                {/* 4 Flagship AI Cage Cards: Antigravity, Claude, Codex, Devin */}
+                {/* Unified AI Cage Cards (Built-in + User-Added Custom Apps) */}
                 <div className="fc-ai-grid" style={{ marginBottom: 20 }}>
                   {aiApps.map((app) => {
-                    const meta = AI_META[app.kind] || { tag: "AI", accent: "var(--m3-primary)", subtitle: "AI 客户端", desc: "", found: true, exeCount: 1 };
+                    const isCustom = app.kind === "ai_custom" || app.kind === "custom";
+                    const meta = AI_META[app.kind] || { tag: "AI", accent: "var(--m3-primary)", subtitle: "自定义受保护应用", desc: "", found: true, exeCount: 1 };
                     const managedRunning = (overview.launchedCageAppIds || []).includes(app.id);
                     const appIconUrl = overview.detected.appIcons?.[app.id];
+                    const tzLabel = !app.timezone || app.timezone.toLowerCase() === "auto" ? "自动跟随出口" : app.timezone;
                     return (
                       <div key={app.id} className={`fc-ai-card ${managedRunning && !blocked ? "managed" : ""}`}>
                         <div className="fc-ai-head">
@@ -1635,38 +1707,62 @@ export function App() {
 
                         <div className="fc-ai-badges">
                           <span className={`fc-badge sm ${meta.found ? "ok" : "warn"}`}>
-                            {app.kind === "ai_custom" ? "已指定路径" : meta.found ? `已找到 ${meta.exeCount} 个程序文件` : "点编辑指定路径"}
+                            {isCustom ? "已指定路径" : meta.found ? `已找到 ${meta.exeCount} 个程序文件` : "点编辑指定路径"}
                           </span>
                           {managedRunning && (
-                            <span className="fc-badge sm ok" title="退出 HopWay 时将自动同步关闭该应用">
+                            <span className="fc-badge sm ok" title="退出 HopWay 时将优雅同步关闭该应用">
                               已托管 · 退出同步关闭
                             </span>
                           )}
                         </div>
 
                         <div className="fc-ai-env">
-                          <span className="fc-mini-tag mono">TZ: {app.timezone}</span>
+                          <span className="fc-mini-tag mono">TZ: {tzLabel}</span>
                           <span className="fc-mini-tag mono">lang: {app.lang}</span>
                         </div>
 
                         <div className="fc-ai-foot">
-                          <button
-                            className="fc-icon-btn"
-                            title="编辑路径 / 时区 / 语言"
-                            onClick={() => setAppModal({ initial: app })}
-                          >
-                            <IconPencil size={16} stroke={1.85} />
-                          </button>
+                          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            <button
+                              className="fc-icon-btn"
+                              title="编辑路径 / 时区 / 语言"
+                              onClick={() => setAppModal({ initial: app })}
+                            >
+                              <IconPencil size={16} stroke={1.85} />
+                            </button>
+                            {isCustom && (
+                              <button
+                                className="fc-icon-btn"
+                                title="移出 AI Cage"
+                                disabled={busy}
+                                onClick={() => native && runAction(() => invoke("remove_caged_app", { appId: app.id }), `已移出「${app.name}」`)}
+                              >
+                                <IconTrash size={15} stroke={1.85} />
+                              </button>
+                            )}
+                          </div>
 
-                          <button
-                            className={`fc-btn sm ${blocked ? "tonal" : "filled"}`}
-                            disabled={busy || blocked}
-                            title={blocked ? gateVis.label : "使用门卫代理启动"}
-                            onClick={() => handleLaunchApp(app.id)}
-                          >
-                            <IconExternalLink size={15} stroke={2} />
-                            <span>{blocked ? gateVis.label : "通过 AI Cage 打开"}</span>
-                          </button>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            {managedRunning && (
+                              <button
+                                className="fc-icon-btn"
+                                title="优雅关闭该托管应用"
+                                disabled={busy}
+                                onClick={() => handleCloseCagedApp(app.id)}
+                              >
+                                <IconX size={15} stroke={2} />
+                              </button>
+                            )}
+                            <button
+                              className={`fc-btn sm ${blocked ? "tonal" : "filled"}`}
+                              disabled={busy || blocked}
+                              title={blocked ? gateVis.label : managedRunning ? "切换到已运行窗口" : "使用门卫代理启动"}
+                              onClick={() => handleLaunchApp(app.id)}
+                            >
+                              <IconExternalLink size={15} stroke={2} />
+                              <span>{blocked ? gateVis.label : managedRunning ? "切换到窗口" : "通过 AI Cage 打开"}</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -1705,79 +1801,6 @@ export function App() {
                     </button>
                   </div>
                 </div>
-
-                {/* Custom Caged Apps (merged from former Process Protection page) */}
-                {(() => {
-                  const customApps = overview.store.cagedApps.filter((a) => a.kind === "custom");
-                  return (
-                    <>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                        <div className="fc-section-label" style={{ margin: 0 }}>
-                          其他自定义程序（可选独立门卫通道与进程防火墙）
-                        </div>
-                        <button className="fc-btn outlined sm" onClick={() => setAppModal({ initial: null, kind: "custom" })}>
-                          <IconPlus size={14} stroke={2.2} />
-                          <span>添加自定义程序</span>
-                        </button>
-                      </div>
-                      {customApps.length === 0 ? (
-                        <div className="fc-card tonal" style={{ padding: "14px 18px", fontSize: 13, color: "var(--m3-on-surface-variant)", marginBottom: 24 }}>
-                          如需把其他本地工具或客户端也纳入门卫代理（:17899）或单独设置进程防火墙，可点击右上角「添加自定义程序」。
-                        </div>
-                      ) : (
-                        <div className="fc-list-group" style={{ marginBottom: 24 }}>
-                          {customApps.map((app) => {
-                            const lockedInOs = firewallRules.some((r) => r.name.startsWith(`HopWay-NetCage-${app.id}-`) && r.enabled);
-                            return (
-                              <div key={app.id} className="fc-list-tile">
-                                <div className="fc-tile-left">
-                                  <div className="fc-tile-icon"><IconShieldCheck size={20} stroke={1.8} /></div>
-                                  <div style={{ minWidth: 0 }}>
-                                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                      <span className="fc-tile-title">{app.name}</span>
-                                      <span className={`fc-badge sm ${lockedInOs ? "ok" : "neutral"}`}>
-                                        {lockedInOs ? "防火墙已启用" : "门卫代理"}
-                                      </span>
-                                    </div>
-                                    <div className="fc-tile-sub">独立通道 · 时区 {app.timezone} · 语言 {app.lang}</div>
-                                  </div>
-                                </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 8 }} title="此自定义程序的出站规则会在 HopWay 退出后继续生效">
-                                    <span style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>防火墙锁</span>
-                                    <button
-                                      className={`fc-switch ${lockedInOs ? "on" : ""}`}
-                                      disabled={busy}
-                                      onClick={() => changeFirewall(
-                                        lockedInOs ? "remove_firewall_lock" : "apply_firewall_lock", { appId: app.id },
-                                        lockedInOs ? "已解锁该应用防火墙规则" : "已锁定该应用防火墙（常驻生效）",
-                                      )}
-                                    >
-                                      <span className="fc-switch-thumb">{lockedInOs ? "✓" : ""}</span>
-                                    </button>
-                                  </div>
-                                  <button
-                                    className={`fc-btn sm ${blocked ? "danger" : "filled"}`}
-                                    disabled={busy || blocked}
-                                    onClick={() => handleLaunchApp(app.id)}
-                                  >
-                                    {blocked ? gateVis.label : "安全启动"}
-                                  </button>
-                                  <button className="fc-icon-btn" title="编辑路径与环境参数" onClick={() => setAppModal({ initial: app })}>
-                                    <IconPencil size={16} stroke={1.85} />
-                                  </button>
-                                  <button className="fc-icon-btn" title="移除应用" onClick={() => native && runAction(() => invoke("remove_caged_app", { appId: app.id }), "已移出列表")}>
-                                    <IconTrash size={16} stroke={1.85} />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
               </>
             );
           })()}
@@ -2615,12 +2638,45 @@ export function App() {
       )}
       {appModal && (
         <CagedAppModal
-          defaultKind={appModal.kind}
+          defaultKind={appModal.kind || "ai_custom"}
           initial={appModal.initial}
           busy={busy}
           onClose={() => setAppModal(null)}
           onSubmit={(entry) => native ? runAction(() => invoke("save_caged_app", { entry }), "受保护应用已保存") : Promise.resolve()}
         />
+      )}
+
+      {takeoverPrompt && (
+        <div className="m3-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) setTakeoverPrompt(null); }}>
+          <div className="m3-dialog" style={{ width: "min(440px, 100%)" }}>
+            <div className="m3-card-head">
+              <div>
+                <div className="m3-eyebrow">AI Cage 进程接管</div>
+                <h2>检测到应用已在外部运行</h2>
+              </div>
+              <button type="button" className="m3-icon-btn" onClick={() => setTakeoverPrompt(null)} disabled={busy}>
+                <IconX size={18} stroke={1.8} />
+              </button>
+            </div>
+            <p className="m3-muted">{takeoverPrompt.message}</p>
+            <p className="m3-muted" style={{ fontSize: 12 }}>请先确认已保存当前工作。HopWay 将先尝试优雅关闭旧窗口，再通过 Fail-Closed 门卫重新启动。</p>
+            <div className="m3-dialog-footer">
+              <button type="button" className="m3-btn outlined" onClick={() => setTakeoverPrompt(null)} disabled={busy}>取消</button>
+              <button
+                type="button"
+                className="m3-btn filled"
+                disabled={busy}
+                onClick={() => {
+                  const { appId, url } = takeoverPrompt;
+                  setTakeoverPrompt(null);
+                  handleLaunchApp(appId, url, true);
+                }}
+              >
+                关闭旧进程并安全重启
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && <div className="fc-snackbar">{toast}</div>}

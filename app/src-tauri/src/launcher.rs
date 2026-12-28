@@ -289,7 +289,7 @@ fn extract_icons_batch(targets: &[(&str, Option<PathBuf>)]) -> HashMap<String, S
     out
 }
 
-pub fn detect_environment() -> DetectedPaths {
+pub fn detect_environment(custom_apps: &[CagedAppConfig]) -> DetectedPaths {
     let anti_exes = firewall::discover_antigravity_exes();
     let claude_exes = firewall::discover_claude_desktop_exes();
     let codex_exes = firewall::discover_codex_exes();
@@ -308,13 +308,22 @@ pub fn detect_environment() -> DetectedPaths {
             .cloned()
             .or_else(|| exes.first().cloned())
     };
-    let app_icons = extract_icons_batch(&[
-        ("antigravity", pick_main(&anti_exes, &["Antigravity.exe", "Antigravity"])),
-        ("claude-desktop", pick_main(&claude_exes, &["claude.exe", "Claude"])),
-        ("codex-desktop", pick_main(&codex_exes, &["Codex.exe", "Codex", "ChatGPT.exe", "ChatGPT"])),
-        ("devin-desktop", pick_main(&devin_exes, &["Devin.exe", "Devin"])),
-        ("orca-desktop", pick_main(&orca_exes, &["Orca.exe", "Orca", "orca.exe", "orca"])),
-    ]);
+
+    let mut icon_targets: Vec<(String, Option<PathBuf>)> = vec![
+        ("antigravity".into(), pick_main(&anti_exes, &["Antigravity.exe", "Antigravity"])),
+        ("claude-desktop".into(), pick_main(&claude_exes, &["claude.exe", "Claude"])),
+        ("codex-desktop".into(), pick_main(&codex_exes, &["Codex.exe", "Codex", "ChatGPT.exe", "ChatGPT"])),
+        ("devin-desktop".into(), pick_main(&devin_exes, &["Devin.exe", "Devin"])),
+        ("orca-desktop".into(), pick_main(&orca_exes, &["Orca.exe", "Orca", "orca.exe", "orca"])),
+    ];
+    for app in custom_apps {
+        if matches!(app.kind.as_str(), "ai_custom" | "custom") && !app.exe_path.trim().is_empty() {
+            let resolved = resolve_bundle_or_file(firewall::expand_windows_env(&app.exe_path));
+            icon_targets.push((app.id.clone(), resolved));
+        }
+    }
+    let borrowed: Vec<(&str, Option<PathBuf>)> = icon_targets.iter().map(|(id, p)| (id.as_str(), p.clone())).collect();
+    let app_icons = extract_icons_batch(&borrowed);
 
     DetectedPaths {
         antigravity_found: !anti_exes.is_empty(),
@@ -449,7 +458,7 @@ pub(crate) fn resolve_launch_exe(app: &CagedAppConfig) -> Result<PathBuf, String
     }
 }
 
-/// Map ISO-2 region codes to representative IANA timezones for clean-browser alignment.
+/// Map ISO-2 region codes to representative IANA timezones for clean-browser & AI Cage alignment.
 pub fn timezone_for_region(region: &str) -> Option<&'static str> {
     match region.trim().to_ascii_lowercase().as_str() {
         "jp" => Some("Asia/Tokyo"),
@@ -466,6 +475,18 @@ pub fn timezone_for_region(region: &str) -> Option<&'static str> {
         "au" => Some("Australia/Sydney"),
         _ => None,
     }
+}
+
+/// Resolve effective timezone: `"auto"` or empty follows the active static exit region.
+pub fn resolve_effective_timezone(configured_tz: &str, exit_region: Option<&str>) -> String {
+    let trimmed = configured_tz.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        if let Some(tz) = exit_region.and_then(timezone_for_region) {
+            return tz.to_owned();
+        }
+        return "Asia/Tokyo".to_owned();
+    }
+    trimmed.to_owned()
 }
 
 /// Harden Chromium/Edge `Default/Preferences` so WebRTC never leaks real non-proxied UDP IP
@@ -1126,15 +1147,67 @@ pub fn focus_or_wake_caged_app(app: &CagedAppConfig, tracked_pid: u32, cage_port
     }
 }
 
+/// Gracefully close externally launched instances of an AI desktop app (waiting up to ~1.5s,
+/// then forcing termination) so AI Cage can cleanly relaunch it with Gatekeeper proxy injection.
+fn terminate_external_ai_app(exe: &Path, app: &CagedAppConfig) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut paths = vec![exe.to_owned()];
+        if app.kind == "claude_desktop" {
+            paths.extend(firewall::discover_claude_desktop_exes().into_iter().filter(|p| {
+                p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("claude.exe"))
+            }));
+        }
+        let paths_env = paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+        let script = r#"$ErrorActionPreference = 'SilentlyContinue'
+$targets = @($env:HOPWAY_LAUNCH_PATHS -split '\n' | ForEach-Object { [IO.Path]::GetFullPath($_) })
+$name = [IO.Path]::GetFileNameWithoutExtension($targets[0])
+$procs = @(Get-Process -Name ([System.Management.Automation.WildcardPattern]::Escape($name)) | Where-Object { $_.Path -and $targets -contains $_.Path })
+foreach ($p in $procs) { $null = $p.CloseMainWindow() }
+$deadline = (Get-Date).AddMilliseconds(1500)
+while ((Get-Date) -lt $deadline) {
+  $alive = @($procs | Where-Object { -not $_.HasExited })
+  if ($alive.Count -eq 0) { break }
+  Start-Sleep -Milliseconds 150
+}
+foreach ($p in $procs) {
+  if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+}"#;
+        let _ = Command::new(firewall::powershell_exe())
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script])
+            .env("HOPWAY_LAUNCH_PATHS", paths_env)
+            .creation_flags(0x08000000)
+            .output();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        if let Some(stem) = exe.file_name().and_then(|n| n.to_str()) {
+            let _ = Command::new("/usr/bin/pkill").args(["-TERM", "-x", stem]).output();
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            let _ = Command::new("/usr/bin/pkill").args(["-KILL", "-x", stem]).output();
+        }
+        Ok(())
+    }
+}
+
 pub fn launch_caged_app(
     app: &CagedAppConfig,
     cage_port: u16,
     app_data_dir: &Path,
     target_url: Option<&str>,
+    force_takeover: bool,
 ) -> Result<(TrackedCagedProcess, String), String> {
     let exe = resolve_launch_exe(app)?;
     if app.is_ai_app() && ai_client_is_running(&exe, app)? {
-        return Err(format!("「{}」已在运行。请先保存工作并退出，再从 AI Cage 打开，以使用门卫代理。", app.name));
+        if force_takeover {
+            terminate_external_ai_app(&exe, app)?;
+        } else {
+            return Err(format!("ALREADY_RUNNING:「{}」当前正在外部运行，是否关闭旧进程并通过 AI Cage 安全重启？", app.name));
+        }
     }
     let mut cmd = Command::new(&exe);
     #[cfg(unix)]
@@ -1181,25 +1254,138 @@ pub fn launch_caged_app(
     Ok((tracked, format!("已使用门卫代理 127.0.0.1:{cage_port} 启动「{}」", app.name)))
 }
 
-/// Only terminate live processes started by this HopWay session. A later ordinary
-/// launch of the same executable belongs to the user.
+/// Launch an interactive CLI terminal pre-configured with HopWay Fail-Closed Gatekeeper proxy
+/// (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` + `NO_PROXY` + `TZ`) without polluting global env vars.
+pub fn launch_caged_terminal(cage_port: u16, timezone: &str) -> Result<String, String> {
+    let http_proxy = format!("http://127.0.0.1:{cage_port}");
+    let tz = if timezone.trim().is_empty() { "Asia/Tokyo" } else { timezone.trim() };
+
+    #[cfg(windows)]
+    {
+        let banner = format!(
+            "Write-Host '[HopWay AI Cage] 门卫代理 {http_proxy} · TZ={tz} 已注入（仅当前终端生效）' -ForegroundColor Green; Write-Host '可直接运行 claude / codex / gemini 等 CLI 工具，关闭终端即自动恢复。' -ForegroundColor DarkGray"
+        );
+        let wt = env::var_os("LOCALAPPDATA")
+            .map(|l| PathBuf::from(l).join("Microsoft\\WindowsApps\\wt.exe"))
+            .filter(|p| p.is_file());
+        let mut cmd = if let Some(wt_path) = wt {
+            let mut c = Command::new(wt_path);
+            c.args([
+                "new-tab",
+                "--title",
+                "HopWay AI Cage CLI",
+                "powershell.exe",
+                "-NoLogo",
+                "-NoExit",
+                "-Command",
+                &banner,
+            ]);
+            c
+        } else {
+            let mut c = Command::new(firewall::powershell_exe());
+            c.args(["-NoLogo", "-NoExit", "-Command", &banner]);
+            c
+        };
+        cmd.env("HTTP_PROXY", &http_proxy)
+            .env("HTTPS_PROXY", &http_proxy)
+            .env("http_proxy", &http_proxy)
+            .env("https_proxy", &http_proxy)
+            .env("ALL_PROXY", &http_proxy)
+            .env("all_proxy", &http_proxy)
+            .env("NO_PROXY", "127.0.0.1,localhost,::1")
+            .env("no_proxy", "127.0.0.1,localhost,::1")
+            .env("NODE_USE_ENV_PROXY", "1")
+            .env("TZ", tz);
+
+        let spawned = if firewall::is_elevated() {
+            spawn_unelevated_from_shell(&mut cmd).map(|_| ()).or_else(|_| cmd.spawn().map(|_| ()).map_err(|e| e.to_string()))
+        } else {
+            cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        };
+        spawned.map_err(|e| format!("打开受保护终端失败：{e}"))?;
+        Ok(format!("已打开受保护终端（门卫 {http_proxy} · TZ={tz}）"))
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let shell_cmd = format!(
+            "export HTTP_PROXY={http_proxy} HTTPS_PROXY={http_proxy} ALL_PROXY={http_proxy} NO_PROXY=127.0.0.1,localhost,::1 NODE_USE_ENV_PROXY=1 TZ={tz}; clear; echo '[HopWay AI Cage] Gatekeeper {http_proxy} (TZ={tz}) active for this terminal.'"
+        );
+        let script = format!("tell application \"Terminal\" to do script \"{}\"\ntell application \"Terminal\" to activate", shell_cmd.replace('"', "\\\""));
+        Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .spawn()
+            .map_err(|e| format!("打开受保护终端失败：{e}"))?;
+        Ok(format!("已打开受保护终端（门卫 {http_proxy} · TZ={tz}）"))
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (http_proxy, tz);
+        Err("当前平台不支持打开桌面终端".into())
+    }
+}
+
+/// Gracefully terminate live processes started by this HopWay session (trying WM_CLOSE / SIGTERM
+/// first and waiting up to 1.5s before falling back to force kill).
 pub fn terminate_caged_processes(tracked: &mut [TrackedCagedProcess]) -> usize {
+    let mut active_indices = Vec::new();
+    for (idx, process) in tracked.iter_mut().enumerate() {
+        if process.is_running() {
+            active_indices.push(idx);
+            let pid = process.pid().to_string();
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let system = env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+                // Phase 1: graceful close without /F (sends WM_CLOSE to main windows)
+                let _ = Command::new(PathBuf::from(system).join("System32").join("taskkill.exe"))
+                    .args(["/T", "/PID", &pid])
+                    .creation_flags(0x08000000)
+                    .output();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = Command::new("/bin/kill").args(["-TERM", &format!("-{pid}")]).output();
+            }
+        }
+    }
+    if active_indices.is_empty() {
+        return 0;
+    }
+
+    // Wait up to 1.5s for graceful exit
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while std::time::Instant::now() < deadline {
+        if active_indices.iter().all(|&i| !tracked[i].is_running()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+
+    // Phase 2: force-kill any stubborn survivors
     let mut closed = 0;
-    for process in tracked {
-        if !process.is_running() { continue; }
+    for idx in active_indices {
+        let process = &mut tracked[idx];
+        if !process.is_running() {
+            closed += 1;
+            continue;
+        }
         let pid = process.pid().to_string();
         #[cfg(windows)]
         let result = {
             use std::os::windows::process::CommandExt;
-            let system = env::var_os("SystemRoot").unwrap_or_else(|| "C:\\\\Windows".into());
+            let system = env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
             Command::new(PathBuf::from(system).join("System32").join("taskkill.exe"))
                 .args(["/T", "/F", "/PID", &pid])
                 .creation_flags(0x08000000)
                 .output()
         };
         #[cfg(not(windows))]
-        let result = Command::new("/bin/kill").args(["-TERM", &format!("-{pid}")]).output();
-        if result.is_ok_and(|out| out.status.success()) { closed += 1; }
+        let result = Command::new("/bin/kill").args(["-KILL", &format!("-{pid}")]).output();
+        if result.is_ok_and(|out| out.status.success()) {
+            closed += 1;
+        }
     }
     closed
 }

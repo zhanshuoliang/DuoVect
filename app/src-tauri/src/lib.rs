@@ -674,7 +674,7 @@ fn build_overview(app: &tauri::AppHandle, state: &RuntimeState) -> Result<AppOve
     let core = state.mihomo.status(&cfg, &dir);
     let gate = state.gatekeeper.snapshot();
     let system_proxy = sysproxy::read_status(cfg.daily_port);
-    let detected = launcher::detect_environment();
+    let detected = launcher::detect_environment(&cfg.caged_apps);
     update_tray(app, &cfg, &gate);
     let platform = if cfg!(target_os = "android") {
         "android"
@@ -1676,6 +1676,7 @@ async fn launch_caged(
     state: State<'_, RuntimeState>,
     app_id: String,
     url: Option<String>,
+    force_takeover: Option<bool>,
 ) -> Result<String, String> {
     // Pre-flight check #1: Core must be running
     if !state.mihomo.is_running() {
@@ -1692,19 +1693,21 @@ async fn launch_caged(
         return Err(msg);
     }
     let dir = app_data_dir(&app)?;
-    let (mut target_app, cage_port) = {
+    let observed_cc = state.gatekeeper.snapshot().observed_country;
+    let (target_app, cage_port) = {
         let cfg = state.config.lock().unwrap();
         let mut target = cfg.caged_apps.iter().find(|a| a.id == app_id).cloned().ok_or("找不到该受保护软件")?;
-        if target.kind == "clean_browser" || target.timezone == "Asia/Tokyo" {
-            if let Some(region) = cfg.resolve_active_exit().and_then(|(_, _, v)| v.region) {
-                if let Some(tz) = launcher::timezone_for_region(&region) {
-                    target.timezone = tz.to_owned();
-                }
+        let exit_region = cfg.resolve_active_exit().and_then(|(_, _, v)| v.region).or(observed_cc);
+        if target.kind == "clean_browser" || target.timezone.trim().is_empty() || target.timezone.eq_ignore_ascii_case("auto") {
+            target.timezone = launcher::resolve_effective_timezone(&target.timezone, exit_region.as_deref());
+        } else if target.timezone == "Asia/Tokyo" {
+            // Backward compatibility: existing default Tokyo aligns automatically if user switched exit region
+            if let Some(tz) = exit_region.as_deref().and_then(launcher::timezone_for_region) {
+                target.timezone = tz.to_owned();
             }
         }
         (target, cfg.cage_port)
     };
-    let _ = &mut target_app;
     let existing_pid = {
         let mut tracked = state.launched_cage_apps.lock().unwrap();
         if state.exit_cleaned.load(Ordering::SeqCst) {
@@ -1727,7 +1730,8 @@ async fn launch_caged(
         return Ok(format!("「{}」已在 AI Cage 保护下运行，已为你唤起窗口", target_app.name));
     }
 
-    let (mut process, msg) = launcher::launch_caged_app(&target_app, cage_port, &dir, url.as_deref())?;
+    let takeover = force_takeover.unwrap_or(false);
+    let (mut process, msg) = launcher::launch_caged_app(&target_app, cage_port, &dir, url.as_deref(), takeover)?;
     tokio::time::sleep(std::time::Duration::from_millis(650)).await;
     if !process.is_running() {
         let adopted = {
@@ -1755,6 +1759,73 @@ async fn launch_caged(
         tracked.retain_mut(launcher::TrackedCagedProcess::is_running);
         tracked.push(process);
     }
+    state.gatekeeper.push_log("ok", &msg);
+    emit_overview(&app, &state);
+    Ok(msg)
+}
+
+#[tauri::command]
+async fn close_caged_app(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+    app_id: String,
+) -> Result<String, String> {
+    let mut matching = {
+        let mut tracked = state.launched_cage_apps.lock().unwrap();
+        tracked.retain_mut(launcher::TrackedCagedProcess::is_running);
+        let mut out = Vec::new();
+        let mut keep = Vec::new();
+        for p in tracked.drain(..) {
+            if p.app_id == app_id {
+                out.push(p);
+            } else {
+                keep.push(p);
+            }
+        }
+        *tracked = keep;
+        out
+    };
+    if matching.is_empty() {
+        emit_overview(&app, &state);
+        return Ok("该应用当前未在托管运行".into());
+    }
+    let name = matching[0].app_name.clone();
+    let closed = tauri::async_runtime::spawn_blocking(move || {
+        launcher::terminate_caged_processes(&mut matching)
+    })
+    .await
+    .unwrap_or(0);
+    let msg = if closed > 0 {
+        format!("已优雅关闭托管应用「{name}」")
+    } else {
+        format!("「{name}」已退出")
+    };
+    state.gatekeeper.push_log("info", &msg);
+    emit_overview(&app, &state);
+    Ok(msg)
+}
+
+#[tauri::command]
+async fn launch_caged_terminal(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+) -> Result<String, String> {
+    if !state.mihomo.is_running() {
+        return Err("内置 Mihomo 内核未运行，请先启动核心".into());
+    }
+    if !state.gatekeeper.is_open() {
+        return Err("Net Cage 当前未处于「出口锁定放行」状态，严禁打开受保护终端".into());
+    }
+    let observed_cc = state.gatekeeper.snapshot().observed_country;
+    let (cage_port, tz) = {
+        let cfg = state.config.lock().unwrap();
+        let exit_region = cfg.resolve_active_exit().and_then(|(_, _, v)| v.region).or(observed_cc);
+        let tz = launcher::resolve_effective_timezone("auto", exit_region.as_deref());
+        (cfg.cage_port, tz)
+    };
+    let msg = tauri::async_runtime::spawn_blocking(move || launcher::launch_caged_terminal(cage_port, &tz))
+        .await
+        .map_err(|_| "打开终端任务异常")??;
     state.gatekeeper.push_log("ok", &msg);
     emit_overview(&app, &state);
     Ok(msg)
@@ -2801,6 +2872,8 @@ pub fn run() {
             download_and_install_update,
             launch_android_ai_app,
             launch_caged,
+            close_caged_app,
+            launch_caged_terminal,
             show_main,
             hide_main,
             minimize_main,

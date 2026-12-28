@@ -400,7 +400,7 @@ export function CagedAppModal({ initial, defaultKind = "custom", busy, onClose, 
   const [exePath, setExePath] = useState(initial?.exePath || "");
   const [injectChromiumFlags, setInjectChromiumFlags] = useState(initial?.injectChromiumFlags ?? true);
   const [lang, setLang] = useState(initial?.lang || "en-US");
-  const [timezone, setTimezone] = useState(initial?.timezone || "Asia/Tokyo");
+  const [timezone, setTimezone] = useState(initial?.timezone || "auto");
   const [error, setError] = useState("");
 
   async function handleSubmit(e) {
@@ -416,7 +416,7 @@ export function CagedAppModal({ initial, defaultKind = "custom", busy, onClose, 
         exePath: exePath.trim(),
         injectChromiumFlags,
         lang: lang.trim() || "en-US",
-        timezone: timezone.trim() || "Asia/Tokyo",
+        timezone: timezone.trim() || "auto",
       });
       onClose();
     } catch (err) {
@@ -451,8 +451,16 @@ export function CagedAppModal({ initial, defaultKind = "custom", busy, onClose, 
             <input className="m3-input m3-mono" value={lang} onChange={(e) => setLang(e.target.value)} placeholder="en-US / ja" />
           </label>
           <label className="m3-field">
-            <span>注入时区 (TZ)</span>
-            <input className="m3-input m3-mono" value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="Asia/Tokyo" />
+            <span>注入时区 (TZ · 填 auto 自动跟随出口地区)</span>
+            <input className="m3-input m3-mono" list="hw-tz-presets" value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="auto / Asia/Tokyo" />
+            <datalist id="hw-tz-presets">
+              <option value="auto">自动跟随静态出口地区</option>
+              <option value="Asia/Tokyo" />
+              <option value="Asia/Singapore" />
+              <option value="Asia/Hong_Kong" />
+              <option value="America/Los_Angeles" />
+              <option value="Europe/London" />
+            </datalist>
           </label>
         </div>
 
