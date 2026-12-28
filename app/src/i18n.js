@@ -126,11 +126,48 @@ const STRINGS = {
     "profiles.seedExport": "导出种子",
     "profiles.seedImport": "导入种子",
 
-    // Logs
-    "logs.title": "运行日志",
+    // Logs & Insights
+    "logs.title": "日志与洞察",
+    "logs.tabLogs": "运行日志",
+    "logs.tabConnections": "实时连接",
+    "logs.tabDiagnostics": "路径与体检",
+    "logs.tabFailover": "自愈记录",
     "logs.clear": "清空",
     "logs.empty": "暂无符合筛选条件的运行日志",
     "logs.all": "全部",
+
+    "conn.searchPlaceholder": "搜索进程名、域名或命中规则...",
+    "conn.empty": "当前没有活跃代理连接（内核未运行或暂无流量）",
+    "conn.bypassProcess": "进程直连",
+    "conn.bypassDomain": "域名直连",
+    "conn.customRulesTitle": "已启用的自定义直连白名单",
+    "conn.routeDirect": "直连",
+    "conn.routeHop1": "Hop 1 中转",
+    "conn.routeHop2": "Hop 2 静态锁死",
+    "conn.routeReject": "已拦截",
+
+    "diag.traceTitle": "域名路径模拟与逐跳追踪",
+    "diag.traceSub": "输入任意域名或网址，查看命中的分流规则、走 Hop 1 还是 Hop 2 静态锁死、实测响应耗时与出口 IP",
+    "diag.tracePlaceholder": "输入域名，例如 claude.ai 或 developer.huawei.com",
+    "diag.traceBtn": "开始探测",
+    "diag.tracing": "探测中...",
+    "diag.auditTitle": "AI 可达性与防泄漏一键体检",
+    "diag.auditSub": "并行实测 Claude / ChatGPT / Gemini / GitHub / 国内直连可达性，以及静态出口锁死、DNS、WebRTC 与 TUN 真实生效状态",
+    "diag.auditBtn": "立即体检",
+    "diag.auditing": "体检中...",
+    "diag.score": "安全评分",
+
+    "failover.title": "自动容灾与自愈时间线",
+    "failover.sub": "记录中转自动切换、订阅自动刷新优选、门卫熔断与自动恢复的完整事件流",
+    "failover.empty": "当前运行期间网络稳定，暂无容灾切换记录",
+
+    "settings.elevatedTask": "Windows 免 UAC 提权自启",
+    "settings.elevatedTaskSub": "通过系统计划任务授权一次，后续登录自动以管理员运行并启用 TUN，不再重复弹出 UAC 确认框",
+    "settings.powerMode": "Android 后台省电档位",
+    "settings.powerModeSub": "省电模式会拉长门卫后台探活间隔（3×），显著降低移动设备耗电",
+    "settings.powerStandard": "标准（实时护航）",
+    "settings.powerSaver": "省电（低频探活）",
+    "settings.tunWarnTitle": "TUN 虚拟网卡未真正生效",
 
     // Settings (Reorganized 3-Tab Layout)
     "settings.title": "设置",
@@ -318,11 +355,48 @@ const STRINGS = {
     "profiles.seedExport": "Export Seed",
     "profiles.seedImport": "Import Seed",
 
-    // Logs
-    "logs.title": "Runtime Logs",
+    // Logs & Insights
+    "logs.title": "Logs & Insights",
+    "logs.tabLogs": "Runtime Logs",
+    "logs.tabConnections": "Live Connections",
+    "logs.tabDiagnostics": "Trace & Audit",
+    "logs.tabFailover": "Failover Log",
     "logs.clear": "Clear",
     "logs.empty": "No logs matching the current filter",
     "logs.all": "All",
+
+    "conn.searchPlaceholder": "Filter by process, domain, or rule...",
+    "conn.empty": "No active proxy connections (core stopped or idle)",
+    "conn.bypassProcess": "Bypass App",
+    "conn.bypassDomain": "Bypass Domain",
+    "conn.customRulesTitle": "Active Custom Direct Bypass Rules",
+    "conn.routeDirect": "Direct",
+    "conn.routeHop1": "Hop 1 Relay",
+    "conn.routeHop2": "Hop 2 Static",
+    "conn.routeReject": "Rejected",
+
+    "diag.traceTitle": "Domain Route Simulation & Hop Trace",
+    "diag.traceSub": "Enter any domain or URL to inspect matched rule, Hop 1 vs Hop 2 path, live latency, and exit IP",
+    "diag.tracePlaceholder": "Enter domain, e.g. claude.ai or developer.huawei.com",
+    "diag.traceBtn": "Trace Route",
+    "diag.tracing": "Tracing...",
+    "diag.auditTitle": "AI Reachability & Leak Audit",
+    "diag.auditSub": "Concurrently verifies Claude / ChatGPT / Gemini / GitHub / CN Direct reachability, static IP lock, DNS, WebRTC, and live TUN adapter",
+    "diag.auditBtn": "Run Audit",
+    "diag.auditing": "Auditing...",
+    "diag.score": "Health Score",
+
+    "failover.title": "Self-Healing & Failover Timeline",
+    "failover.sub": "Chronological record of automatic relay switches, subscription auto-refreshes, and gatekeeper recoveries",
+    "failover.empty": "Network has been stable — no failover events recorded in this session",
+
+    "settings.elevatedTask": "Windows UAC-Free Elevated Logon",
+    "settings.elevatedTaskSub": "Authorize once via Windows Task Scheduler so TUN starts silently at login with zero UAC prompts",
+    "settings.powerMode": "Android Battery Saver Mode",
+    "settings.powerModeSub": "Relaxes background watchdog probe frequency (3×) to reduce battery drain on mobile",
+    "settings.powerStandard": "Standard (Real-time)",
+    "settings.powerSaver": "Battery Saver",
+    "settings.tunWarnTitle": "TUN Virtual Adapter Not Active",
 
     // Settings (Reorganized 3-Tab Layout)
     "settings.title": "Settings",

@@ -1,4 +1,5 @@
 pub mod android_bridge;
+mod diagnostics;
 mod firewall;
 mod gatekeeper;
 mod launcher;
@@ -42,6 +43,7 @@ struct RuntimeState {
     launched_cage_apps: Mutex<Vec<launcher::TrackedCagedProcess>>,
     exit_cleaned: AtomicBool,
     relay_failover: Mutex<RelayFailoverState>,
+    failover_log: Arc<diagnostics::FailoverRecorder>,
 }
 
 /// Tracks exit-leg auto failover: static ISP exits (LinkStatic etc.) silently drop some airport
@@ -132,6 +134,8 @@ struct AppOverview {
     verge_import_available: bool,
     is_elevated: bool,
     launch_at_login: bool,
+    elevated_service_task: bool,
+    tun_check: diagnostics::TunCheckResult,
 }
 
 pub(crate) fn region_from_node_name(name: &str) -> Option<String> {
@@ -199,7 +203,11 @@ fn sync_watchdog(state: &RuntimeState, cfg: &store::HopWayConfig) {
         cage_port: cfg.cage_port,
         upstream_port: cfg.mihomo_cage_port,
         pinned_ip,
-        probe_interval_secs: cfg.probe_interval_secs,
+        probe_interval_secs: if cfg!(target_os = "android") && cfg.android_power_mode == "saver" {
+            cfg.probe_interval_secs.saturating_mul(3).clamp(30, 180)
+        } else {
+            cfg.probe_interval_secs
+        },
         recovery_threshold: cfg.recovery_threshold,
         core_running: state.mihomo.is_running(),
         has_exit: cfg.resolve_active_exit().is_some(),
@@ -224,10 +232,23 @@ fn on_gate_snapshot(app: &tauri::AppHandle, snap: &gatekeeper::GatekeeperSnapsho
         });
     }
     if snap.state == "open" {
-        {
+        let had_outage = {
             let mut fo = st.relay_failover.lock().unwrap();
+            let was = fo.outage_attempts > 0 || !fo.failed.is_empty();
             fo.failed.clear();
             fo.outage_attempts = 0;
+            was
+        };
+        if had_outage {
+            let cur_relay = st.config.lock().unwrap().active_relay.clone();
+            st.failover_log.record(
+                "gatekeeper_recover",
+                true,
+                None,
+                cur_relay.clone(),
+                None,
+                format!("门卫复验通过，静态出口已恢复锁定{}", snap.observed_ip.as_deref().map(|ip| format!(" ({ip})")).unwrap_or_default()),
+            );
         }
         let app2 = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -420,12 +441,22 @@ async fn auto_refresh_and_pick_fastest(app: &tauri::AppHandle, st: &RuntimeState
         .cloned();
 
     if let Some((best_name, best_ms)) = best {
-        {
+        let prev_relay = {
             let mut cfg = st.config.lock().unwrap();
+            let prev = cfg.active_relay.clone();
             cfg.active_relay = Some(best_name.clone());
             store::save(&path, &cfg)?;
-        }
+            prev
+        };
         st.mihomo.hot_swap_relay(&best_name, false).await?;
+        st.failover_log.record(
+            "sub_refresh",
+            true,
+            prev_relay,
+            Some(best_name.clone()),
+            Some(best_ms),
+            format!("自动刷新订阅并优选最快中转（{reachable_cnt}/{total} 可达）"),
+        );
         st.gatekeeper.push_log(
             "ok",
             format!("⚡ 自动测速优选完成（{reachable_cnt}/{total} 可达）→ 已切至「{best_name}」({best_ms} ms)，正在复检出口..."),
@@ -532,13 +563,23 @@ async fn rotate_relay_once(app: &tauri::AppHandle, st: &RuntimeState) -> Result<
         }
     }
 
-    {
+    let prev_relay = {
         let mut cfg = st.config.lock().unwrap();
+        let prev = cfg.active_relay.clone();
         cfg.active_relay = Some(pick.clone());
         store::save(&path, &cfg)?;
-    }
+        prev
+    };
     st.mihomo.hot_swap_relay(&pick, false).await?;
     let attempts = st.relay_failover.lock().unwrap().failed.len();
+    st.failover_log.record(
+        "relay_switch",
+        true,
+        prev_relay,
+        Some(pick.clone()),
+        None,
+        format!("出口链路中断，自动热切至备选中转（第 {attempts} 次尝试）"),
+    );
     st.gatekeeper.push_log("info", format!("出口链路中断，自动换线 → {pick}（累计尝试 {attempts} 条，正在复检）"));
     st.gatekeeper.trigger_probe();
     emit_overview(app, st);
@@ -808,6 +849,7 @@ fn build_overview(app: &tauri::AppHandle, state: &RuntimeState) -> Result<AppOve
     } else {
         Vec::new()
     };
+    let tun_check = diagnostics::check_tun_effective(&cfg, core.running);
     Ok(AppOverview {
         app_version: updater::current_version().to_owned(),
         platform,
@@ -821,6 +863,8 @@ fn build_overview(app: &tauri::AppHandle, state: &RuntimeState) -> Result<AppOve
         verge_import_available: migrate::has_verge_config(),
         is_elevated: firewall::is_elevated(),
         launch_at_login: sysproxy::read_launch_at_login(),
+        elevated_service_task: sysproxy::read_elevated_service_task(),
+        tun_check,
     })
 }
 
@@ -1380,6 +1424,12 @@ async fn update_settings(
             let norm = lang.trim().to_ascii_lowercase();
             if ["auto", "zh", "en"].contains(&norm.as_str()) {
                 cfg.ui_language = norm;
+            }
+        }
+        if let Some(pm) = patch.android_power_mode {
+            let norm = pm.trim().to_ascii_lowercase();
+            if ["standard", "saver"].contains(&norm.as_str()) {
+                cfg.android_power_mode = norm;
             }
         }
         store::save(&path, &cfg)?;
@@ -2268,6 +2318,163 @@ fn spawn_elevated_self() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn list_active_connections(
+    state: State<'_, RuntimeState>,
+) -> Result<diagnostics::ConnectionsSnapshot, String> {
+    let custom_rules = state.config.lock().unwrap().custom_daily_rules.clone();
+    if let Some(raw) = state.mihomo.fetch_connections_raw().await {
+        Ok(diagnostics::parse_connections_json(&raw, custom_rules))
+    } else {
+        Ok(diagnostics::ConnectionsSnapshot {
+            upload_total: 0,
+            download_total: 0,
+            connections: Vec::new(),
+            custom_rules,
+        })
+    }
+}
+
+#[tauri::command]
+async fn add_bypass_rule(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+    kind: String,
+    value: String,
+) -> Result<AppOverview, String> {
+    let val = value.trim();
+    if val.is_empty() || val.contains(',') || val.contains('\n') {
+        return Err("规则值无效".into());
+    }
+    let rule = match kind.as_str() {
+        "process" => format!("PROCESS-NAME,{val},DIRECT"),
+        "domain" => {
+            let norm = diagnostics::normalize_domain_input(val)?;
+            format!("DOMAIN-SUFFIX,{norm},DIRECT")
+        }
+        _ => return Err("仅支持 process 或 domain 类型的直连白名单".into()),
+    };
+    let dir = app_data_dir(&app)?;
+    let path = config_file(&app)?;
+    let (added, cfg_clone) = {
+        let mut cfg = state.config.lock().unwrap();
+        let exists = cfg.custom_daily_rules.iter().any(|r| r.eq_ignore_ascii_case(&rule));
+        if !exists {
+            cfg.custom_daily_rules.push(rule.clone());
+            store::save(&path, &cfg)?;
+        }
+        (!exists, cfg.clone())
+    };
+    if added {
+        state.gatekeeper.push_log("ok", format!("已添加直连白名单规则：{rule}"));
+        if state.mihomo.is_running() {
+            let mihomo = Arc::clone(&state.mihomo);
+            let c = cfg_clone.clone();
+            tauri::async_runtime::spawn_blocking(move || mihomo.start_or_restart(&c, &dir))
+                .await
+                .map_err(|_| "重载内核失败")??;
+        }
+    }
+    emit_overview(&app, &state);
+    build_overview(&app, &state)
+}
+
+#[tauri::command]
+async fn remove_bypass_rule(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+    rule: String,
+) -> Result<AppOverview, String> {
+    let target = rule.trim();
+    let dir = app_data_dir(&app)?;
+    let path = config_file(&app)?;
+    let (removed, cfg_clone) = {
+        let mut cfg = state.config.lock().unwrap();
+        let before = cfg.custom_daily_rules.len();
+        cfg.custom_daily_rules.retain(|r| !r.eq_ignore_ascii_case(target));
+        let changed = cfg.custom_daily_rules.len() != before;
+        if changed {
+            store::save(&path, &cfg)?;
+        }
+        (changed, cfg.clone())
+    };
+    if removed {
+        state.gatekeeper.push_log("info", format!("已移除自定义直连规则：{target}"));
+        if state.mihomo.is_running() {
+            let mihomo = Arc::clone(&state.mihomo);
+            let c = cfg_clone.clone();
+            tauri::async_runtime::spawn_blocking(move || mihomo.start_or_restart(&c, &dir))
+                .await
+                .map_err(|_| "重载内核失败")??;
+        }
+    }
+    emit_overview(&app, &state);
+    build_overview(&app, &state)
+}
+
+#[tauri::command]
+async fn trace_domain_route(
+    state: State<'_, RuntimeState>,
+    domain: String,
+) -> Result<diagnostics::DomainTraceResult, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let core_running = state.mihomo.is_running();
+    let gate_ip = state.gatekeeper.snapshot().observed_ip;
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::trace_domain_route(&domain, &cfg, core_running, gate_ip)
+    })
+    .await
+    .map_err(|_| "路径探测执行失败")?
+}
+
+#[tauri::command]
+async fn run_ai_leak_audit(
+    state: State<'_, RuntimeState>,
+) -> Result<diagnostics::AuditReport, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let core_running = state.mihomo.is_running();
+    let gate = state.gatekeeper.snapshot();
+    let gate_open = gate.state == "open";
+    let gate_ip = gate.observed_ip;
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::run_ai_leak_audit(&cfg, core_running, gate_open, gate_ip)
+    })
+    .await
+    .map_err(|_| "AI 与防泄漏体检执行失败".to_owned())
+}
+
+#[tauri::command]
+fn get_failover_events(state: State<'_, RuntimeState>) -> Vec<diagnostics::FailoverEvent> {
+    state.failover_log.list()
+}
+
+#[tauri::command]
+fn clear_failover_events(state: State<'_, RuntimeState>) -> Vec<diagnostics::FailoverEvent> {
+    state.failover_log.clear();
+    Vec::new()
+}
+
+#[tauri::command]
+async fn set_elevated_service_task(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+    enabled: bool,
+) -> Result<AppOverview, String> {
+    let active = tauri::async_runtime::spawn_blocking(move || sysproxy::set_elevated_service_task(enabled))
+        .await
+        .map_err(|_| "设置提权计划任务失败")??;
+    state.gatekeeper.push_log(
+        "ok",
+        if active {
+            "已启用 Windows 免 UAC 提权自启任务（登录后自动以管理员权限启动，TUN 无需重复弹窗）"
+        } else {
+            "已关闭 Windows 免 UAC 提权自启任务"
+        },
+    );
+    emit_overview(&app, &state);
+    build_overview(&app, &state)
+}
+
+#[tauri::command]
 fn relaunch_as_admin(app: tauri::AppHandle, state: State<'_, RuntimeState>, enable_tun: bool) -> Result<(), String> {
     if enable_tun {
         let path = config_file(&app)?;
@@ -2453,6 +2660,7 @@ pub fn run() {
                 launched_cage_apps: Mutex::new(Vec::new()),
                 exit_cleaned: AtomicBool::new(false),
                 relay_failover: Mutex::new(RelayFailoverState::default()),
+                failover_log: Arc::new(diagnostics::FailoverRecorder::default()),
             };
             sync_watchdog(&runtime, &initial_cfg);
             app.manage(runtime);
@@ -3029,6 +3237,14 @@ pub fn run() {
             snap_widget_after_drag,
             set_widget_expanded,
             relaunch_as_admin,
+            list_active_connections,
+            add_bypass_rule,
+            remove_bypass_rule,
+            trace_domain_route,
+            run_ai_leak_audit,
+            get_failover_events,
+            clear_failover_events,
+            set_elevated_service_task,
         ])
         .build(tauri::generate_context!())
         .expect("DuoVect failed to build")

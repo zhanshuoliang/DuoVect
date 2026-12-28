@@ -430,3 +430,75 @@ pub fn refresh_launch_at_login_path_if_enabled() {
     }
     let _ = set_launch_at_login(true);
 }
+
+// ---------------- Windows UAC-Free Elevated Logon Task (免重复 UAC 提权服务任务) ----------------
+
+const ELEVATED_TASK_NAME: &str = "HopWayElevated";
+
+pub fn read_elevated_service_task() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let mut cmd = Command::new("schtasks.exe");
+        cmd.args(["/Query", "/TN", ELEVATED_TASK_NAME])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000);
+        cmd.status().map(|s| s.success()).unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub fn set_elevated_service_task(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        if enabled {
+            let exe = std::env::current_exe().map_err(|_| "无法获取 DuoVect 程序路径")?;
+            let tr = format!("\"{}\"", exe.to_string_lossy());
+            let mut cmd = Command::new("schtasks.exe");
+            cmd.args([
+                "/Create",
+                "/F",
+                "/TN",
+                ELEVATED_TASK_NAME,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "HIGHEST",
+                "/TR",
+                &tr,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(0x08000000);
+            let out = cmd.output().map_err(|_| "调用 Windows 计划任务服务失败")?;
+            if !out.status.success() {
+                return Err("创建免 UAC 提权任务失败：请先以管理员身份运行 DuoVect 后再开启".into());
+            }
+            // Remove standard HKCU Run key so DuoVect never launches twice at login
+            let _ = set_launch_at_login(false);
+        } else {
+            let mut cmd = Command::new("schtasks.exe");
+            cmd.args(["/Delete", "/F", "/TN", ELEVATED_TASK_NAME])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(0x08000000);
+            let _ = cmd.status();
+        }
+        Ok(read_elevated_service_task())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Err("当前平台无需 Windows 提权计划任务".into())
+    }
+}

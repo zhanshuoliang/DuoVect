@@ -1256,13 +1256,7 @@ impl MihomoManager {
 
     /// Query total download/upload bytes and active connection count from Mihomo's `/connections` endpoint.
     pub async fn fetch_connections_summary(&self) -> Option<(u64, u64, u32)> {
-        if !self.is_running() {
-            return None;
-        }
-        let (status, text) = self.api_request(Method::GET, "/connections", None).await.ok()?;
-        if status != 200 {
-            return None;
-        }
+        let text = self.fetch_connections_raw().await?;
         let v = serde_json::from_str::<serde_json::Value>(&text).ok()?;
         let dl = v.get("downloadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
         let ul = v.get("uploadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -1272,6 +1266,18 @@ impl MihomoManager {
             .map(|a| a.len() as u32)
             .unwrap_or(0);
         Some((dl, ul, count))
+    }
+
+    /// Fetch raw JSON payload from Mihomo's `/connections` endpoint.
+    pub async fn fetch_connections_raw(&self) -> Option<String> {
+        if !self.is_running() {
+            return None;
+        }
+        let (status, text) = self.api_request(Method::GET, "/connections", None).await.ok()?;
+        if status != 200 {
+            return None;
+        }
+        Some(text)
     }
 
     /// Query the leaf Hop-1 relay node currently carrying traffic inside Mihomo

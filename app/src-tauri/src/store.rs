@@ -179,6 +179,8 @@ pub struct HopWayConfig {
     pub update_manifest_url: String,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
+    #[serde(default = "default_android_power_mode")]
+    pub android_power_mode: String,
     #[serde(default = "default_caged_apps")]
     pub caged_apps: Vec<CagedAppConfig>,
 }
@@ -186,6 +188,7 @@ pub struct HopWayConfig {
 fn default_true() -> bool { true }
 fn default_android_vpn_mode() -> String { "ai_only".into() }
 fn default_ui_language() -> String { "auto".into() }
+fn default_android_power_mode() -> String { "standard".into() }
 fn default_android_ai_packages() -> Vec<String> {
     crate::android_bridge::DEFAULT_ANDROID_AI_PACKAGES
         .iter()
@@ -314,6 +317,7 @@ impl Default for HopWayConfig {
             auto_check_update: true,
             update_manifest_url: String::new(),
             ui_language: default_ui_language(),
+            android_power_mode: default_android_power_mode(),
             caged_apps: default_caged_apps(),
         }
     }
@@ -391,6 +395,7 @@ pub struct StoreView {
     pub auto_check_update: bool,
     pub update_manifest_url: String,
     pub ui_language: String,
+    pub android_power_mode: String,
     pub caged_apps: Vec<CagedAppConfig>,
 }
 
@@ -459,6 +464,7 @@ pub struct SettingsPatch {
     pub auto_check_update: Option<bool>,
     pub update_manifest_url: Option<String>,
     pub ui_language: Option<String>,
+    pub android_power_mode: Option<String>,
 }
 
 // ---------------- Helpers ----------------
@@ -1586,6 +1592,7 @@ impl HopWayConfig {
             auto_check_update: self.auto_check_update,
             update_manifest_url: self.update_manifest_url.clone(),
             ui_language: self.ui_language.clone(),
+            android_power_mode: self.android_power_mode.clone(),
             caged_apps: self.caged_apps.clone(),
         }
     }

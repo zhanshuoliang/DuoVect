@@ -295,10 +295,20 @@ export function App() {
   const [dailyPortInput, setDailyPortInput] = useState("7897");
   const wasDraggedRef = useRef(false);
 
-  // Persistent Logs tab state
+  // Persistent Logs & Insights tab state
+  const [logsSubTab, setLogsSubTab] = useState("logs"); // "logs" | "connections" | "diagnostics" | "failover"
   const [logsSnap, setLogsSnap] = useState({ entries: [], filePath: "", fileBytes: 0, maxBytes: 1024 * 1024 });
   const [logLevelFilter, setLogLevelFilter] = useState("all");
   const [logSearch, setLogSearch] = useState("");
+  const [connSnap, setConnSnap] = useState({ uploadTotal: 0, downloadTotal: 0, connections: [], customRules: [] });
+  const [connSearch, setConnSearch] = useState("");
+  const [connRouteFilter, setConnRouteFilter] = useState("all");
+  const [traceDomain, setTraceDomain] = useState("claude.ai");
+  const [traceLoading, setTraceLoading] = useState(false);
+  const [traceResult, setTraceResult] = useState(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditReport, setAuditReport] = useState(null);
+  const [failoverEvents, setFailoverEvents] = useState([]);
   const [androidPkgInput, setAndroidPkgInput] = useState("");
   const [settingsTab, setSettingsTab] = useState("general");
   const [langMode, setLangMode] = useState(() => localStorage.getItem(LANG_KEY) || "auto");
@@ -422,11 +432,144 @@ export function App() {
     }
   }, [overview.gate.auditLogs]);
 
-  useEffect(() => {
-    if (page === "logs") {
-      void refreshLogs();
+  const refreshConnections = useCallback(async () => {
+    if (!native) {
+      setConnSnap({
+        uploadTotal: 12 * 1024 * 1024,
+        downloadTotal: 148 * 1024 * 1024,
+        customRules: overview.store.customDailyRules || [],
+        connections: [
+          { id: "d1", host: "claude.ai", dstPort: "443", network: "tcp", process: "claude.exe", rule: "DOMAIN-SUFFIX(claude.ai)", chains: ["HopWay-Static", "HopWay-Exit-Node"], routeKind: "hop2", upload: 42000, download: 580000, start: "" },
+          { id: "d2", host: "developer.huawei.com", dstPort: "443", network: "tcp", process: "chrome.exe", rule: "RULE-SET(geosite-cn)", chains: ["DIRECT"], routeKind: "direct", upload: 12000, download: 240000, start: "" },
+          { id: "d3", host: "api.github.com", dstPort: "443", network: "tcp", process: "git.exe", rule: "MATCH", chains: ["HopWay-Daily", "HK-01"], routeKind: "hop1", upload: 8400, download: 96000, start: "" },
+        ],
+      });
+      return;
     }
-  }, [page, refreshLogs]);
+    try {
+      const snap = await invoke("list_active_connections");
+      setConnSnap(snap);
+    } catch {
+      // ignore
+    }
+  }, [overview.store.customDailyRules]);
+
+  const refreshFailoverEvents = useCallback(async () => {
+    if (!native) {
+      setFailoverEvents([
+        { id: 1, timestamp: Math.floor(Date.now() / 1000) - 320, kind: "relay_switch", ok: true, fromNode: "HK-01", toNode: "HK-02", durationMs: 1420, summary: "出口链路中断，自动热切至备选中转（第 1 次尝试）" },
+        { id: 2, timestamp: Math.floor(Date.now() / 1000) - 315, kind: "gatekeeper_recover", ok: true, fromNode: null, toNode: "HK-02", durationMs: 380, summary: "门卫复验通过，静态出口已恢复锁定 (203.0.113.10)" },
+      ]);
+      return;
+    }
+    try {
+      const list = await invoke("get_failover_events");
+      setFailoverEvents(list || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleTraceDomain = useCallback(async (overrideDomain) => {
+    const target = (overrideDomain ?? traceDomain).trim();
+    if (!target) return;
+    if (overrideDomain) setTraceDomain(overrideDomain);
+    setTraceLoading(true);
+    try {
+      if (!native) {
+        const isCn = target.includes("huawei") || target.endsWith(".cn") || target.includes("baidu");
+        setTraceResult({
+          domain: target.replace(/^https?:\/\//, "").split("/")[0],
+          matchedRule: isCn ? "RULE-SET,geosite-cn" : "DOMAIN-SUFFIX,claude.ai",
+          routeKind: isCn ? "direct" : "hop2",
+          targetGroup: isCn ? "DIRECT" : "HopWay-Static",
+          relayName: overview.store.activeRelay,
+          exitName: overview.store.activeExitName,
+          exitIp: isCn ? null : overview.gate.observedIp,
+          pinnedMatch: isCn ? null : true,
+          httpStatus: 200,
+          totalMs: isCn ? 48 : 312,
+          hops: [
+            { stage: "local", label: "本机入站", status: "ok", latencyMs: 0, detail: "系统代理 :7897" },
+            { stage: "rule", label: "规则匹配", status: "ok", latencyMs: 1, detail: isCn ? "geosite-cn → DIRECT" : "claude.ai → HopWay-Static" },
+            ...(isCn ? [] : [
+              { stage: "hop1", label: "Hop 1 中转", status: "ok", latencyMs: 42, detail: overview.store.activeRelay || "HK-01" },
+              { stage: "hop2", label: "Hop 2 静态锁死", status: "ok", latencyMs: 120, detail: overview.store.activeExitName || "Static Exit" },
+            ]),
+            { stage: "target", label: "目标响应", status: "ok", latencyMs: isCn ? 47 : 310, detail: `HTTPS 200 · ${isCn ? 47 : 310} ms` },
+          ],
+        });
+        return;
+      }
+      const res = await invoke("trace_domain_route", { domain: target });
+      setTraceResult(res);
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      setTraceLoading(false);
+    }
+  }, [traceDomain, overview.store.activeRelay, overview.store.activeExitName, overview.gate.observedIp, showToast]);
+
+  const handleRunAudit = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      if (!native) {
+        setAuditReport({
+          timestamp: Math.floor(Date.now() / 1000),
+          score: 96,
+          verdict: "ok",
+          targets: [
+            { id: "claude", name: "Claude", host: "claude.ai", ok: true, httpStatus: 200, latencyMs: 286, detail: "HTTP 200 · 286 ms" },
+            { id: "chatgpt", name: "ChatGPT", host: "chatgpt.com", ok: true, httpStatus: 200, latencyMs: 245, detail: "HTTP 200 · 245 ms" },
+            { id: "gemini", name: "Gemini", host: "gemini.google.com", ok: true, httpStatus: 200, latencyMs: 210, detail: "HTTP 200 · 210 ms" },
+            { id: "github", name: "GitHub", host: "github.com", ok: true, httpStatus: 200, latencyMs: 195, detail: "HTTP 200 · 195 ms" },
+            { id: "cn_direct", name: "国内直连", host: "connect.rom.miui.com", ok: true, httpStatus: 204, latencyMs: 28, detail: "HTTP 204 · 28 ms" },
+          ],
+          checks: [
+            { id: "exit_lock", title: "静态出口锁死", status: "ok", value: overview.gate.observedIp || "203.0.113.10", detail: "AI 门卫实际出口 IP 与锁定静态 IP 完全一致" },
+            { id: "daily_exit", title: "日常代理出口", status: "ok", value: "203.0.113.10 (168 ms)", detail: "日常代理端口 :7897 连通正常" },
+            { id: "dns_split", title: "DNS 防泄漏 (DoH / Split-DNS)", status: "ok", value: "Fake-IP + DoH 已启用", detail: "海外域名强制远端加密解析，国内直连规则集独立分流" },
+            { id: "webrtc_guard", title: "WebRTC / STUN 防泄漏", status: "ok", value: "UDP STUN 已拦截", detail: "Mihomo 规则层已内置 STUN/TURN 端口拦截与 AI Cage 门卫 UDP 禁通" },
+            { id: "tun_effective", title: "TUN 虚拟网卡实效校验", status: "ok", value: "已关闭（系统代理模式）", detail: "系统代理模式运行正常" },
+          ],
+          tun: { enabledInConfig: false, effective: false, adapterName: null, detail: "TUN 未开启" },
+        });
+        return;
+      }
+      const res = await invoke("run_ai_leak_audit");
+      setAuditReport(res);
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [overview.gate.observedIp, showToast]);
+
+  useEffect(() => {
+    if (page !== "logs") return;
+    if (logsSubTab === "logs") void refreshLogs();
+    if (logsSubTab === "failover") void refreshFailoverEvents();
+    if (logsSubTab === "connections") {
+      void refreshConnections();
+      const timer = setInterval(() => void refreshConnections(), 3000);
+      return () => clearInterval(timer);
+    }
+  }, [page, logsSubTab, refreshLogs, refreshConnections, refreshFailoverEvents]);
+
+  // Keyboard shortcuts: Ctrl/Cmd + 1..6 switches main pages
+  useEffect(() => {
+    if (widgetView) return;
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < RAIL_ITEMS.length) {
+        e.preventDefault();
+        setPage(RAIL_ITEMS[idx].id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     if (!native) return;
@@ -2077,85 +2220,376 @@ export function App() {
 
             return (
               <>
-                <div className="fc-page-head">
+                <div className="fc-page-head" style={{ flexWrap: "wrap", gap: 12 }}>
                   <h1 className="fc-page-title">{t("logs.title")}</h1>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button className="fc-btn tonal sm" onClick={() => void refreshLogs()}>
-                      <IconRefresh size={15} stroke={1.9} />
-                      <span>刷新</span>
-                    </button>
-                    <button className="fc-btn outlined sm" onClick={() => void handleCopyLogs()} disabled={visibleLogs.length === 0}>
-                      <IconCopy size={15} stroke={1.9} />
-                      <span>复制日志</span>
-                    </button>
-                    {native && (
-                      <button className="fc-btn outlined sm" onClick={() => invoke("open_logs_folder").catch((e) => showToast(String(e)))}>
-                        <IconFolderOpen size={15} stroke={1.9} />
-                        <span>打开目录</span>
+                  <div className="fc-settings-tabs" role="tablist">
+                    {[
+                      ["logs", t("logs.tabLogs")],
+                      ["connections", t("logs.tabConnections")],
+                      ["diagnostics", t("logs.tabDiagnostics")],
+                      ["failover", t("logs.tabFailover")],
+                    ].map(([id, label]) => (
+                      <button
+                        key={id}
+                        role="tab"
+                        aria-selected={logsSubTab === id}
+                        className={`fc-settings-tab ${logsSubTab === id ? "active" : ""}`}
+                        onClick={() => setLogsSubTab(id)}
+                      >
+                        {label}
                       </button>
-                    )}
-                    <button className="fc-btn danger sm" onClick={() => void handleClearLogs()}>
-                      <IconTrash size={15} stroke={1.9} />
-                      <span>清空</span>
-                    </button>
+                    ))}
                   </div>
                 </div>
 
-                <div className="fc-card tonal" style={{ padding: "14px 18px", marginBottom: 14, gap: 10 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>
-                      本地持久化环形日志 · 共 {logsSnap.entries.length} 条记录（自动限制上限 {fmtBytes(logsSnap.maxBytes)}，超限自动裁剪旧日志）
+                {/* SUBTAB 1: RUNTIME LOGS */}
+                {logsSubTab === "logs" && (
+                  <>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+                      <button className="fc-btn tonal sm" onClick={() => void refreshLogs()}>
+                        <IconRefresh size={15} stroke={1.9} />
+                        <span>刷新</span>
+                      </button>
+                      <button className="fc-btn outlined sm" onClick={() => void handleCopyLogs()} disabled={visibleLogs.length === 0}>
+                        <IconCopy size={15} stroke={1.9} />
+                        <span>复制日志</span>
+                      </button>
+                      {native && (
+                        <button className="fc-btn outlined sm" onClick={() => invoke("open_logs_folder").catch((e) => showToast(String(e)))}>
+                          <IconFolderOpen size={15} stroke={1.9} />
+                          <span>打开目录</span>
+                        </button>
+                      )}
+                      <button className="fc-btn danger sm" onClick={() => void handleClearLogs()}>
+                        <IconTrash size={15} stroke={1.9} />
+                        <span>{t("logs.clear")}</span>
+                      </button>
                     </div>
-                    <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>
-                      已用 {fmtBytes(logsSnap.fileBytes)} / {fmtBytes(logsSnap.maxBytes)} ({pct}%)
-                    </div>
-                  </div>
-                  <div className="fc-traffic-bar">
-                    <div className={`fc-traffic-fill ${pct >= 90 ? "warn" : "ok"}`} style={{ width: `${Math.max(pct, logsSnap.fileBytes > 0 ? 2 : 0)}%` }} />
-                  </div>
-                  {logsSnap.filePath && (
-                    <div className="mono" style={{ fontSize: 11, color: "var(--m3-on-surface-variant)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {logsSnap.filePath}
-                    </div>
-                  )}
-                </div>
 
-                <div className="fc-filter-bar" style={{ marginBottom: 14 }}>
-                  <div className="fc-search">
-                    <IconSearch size={15} stroke={1.9} />
-                    <input value={logSearch} onChange={(e) => setLogSearch(e.target.value)} placeholder="搜索日志关键词（如 测速 / 出口 / 防火墙 / Devin）..." />
-                  </div>
-                  {[
-                    ["all", "全部"],
-                    ["ok", "成功"],
-                    ["info", "信息"],
-                    ["warn", "警告"],
-                    ["err", "错误"],
-                  ].map(([lvl, label]) => (
-                    <button key={lvl} className={`fc-chip ${logLevelFilter === lvl ? "active" : ""}`} onClick={() => setLogLevelFilter(lvl)}>
-                      {logLevelFilter === lvl && <IconCheck size={13} stroke={2.4} />}
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="fc-log-list">
-                  {visibleLogs.length === 0 ? (
-                    <div style={{ padding: 28, textAlign: "center", fontSize: 13, color: "var(--m3-on-surface-variant)" }}>
-                      暂无符合筛选条件的运行日志
-                    </div>
-                  ) : (
-                    visibleLogs.map((ev) => (
-                      <div key={ev.id} className="fc-log-row">
-                        <span className={`fc-dot ${ev.level === "ok" ? "ok" : ev.level === "err" ? "err" : ev.level === "warn" ? "warn" : "neutral"}`} />
-                        <span className="fc-log-time mono">{fmtDateTime(ev.timestamp)}</span>
-                        <span className={`fc-log-lvl ${ev.level}`}>{LVL_LABEL[ev.level] || "信息"}</span>
-                        <span className="fc-log-cat">{CAT_LABEL[ev.category] || ev.category || "系统"}</span>
-                        <span className="fc-log-msg">{ev.message}</span>
+                    <div className="fc-card tonal" style={{ padding: "14px 18px", marginBottom: 14, gap: 10 }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                        <div style={{ fontSize: 13, fontWeight: 700 }}>
+                          本地持久化环形日志 · 共 {logsSnap.entries.length} 条记录（上限 {fmtBytes(logsSnap.maxBytes)}）
+                        </div>
+                        <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>
+                          {fmtBytes(logsSnap.fileBytes)} / {fmtBytes(logsSnap.maxBytes)} ({pct}%)
+                        </div>
                       </div>
-                    ))
-                  )}
-                </div>
+                      <div className="fc-traffic-bar">
+                        <div className={`fc-traffic-fill ${pct >= 90 ? "warn" : "ok"}`} style={{ width: `${Math.max(pct, logsSnap.fileBytes > 0 ? 2 : 0)}%` }} />
+                      </div>
+                      {logsSnap.filePath && (
+                        <div className="mono" style={{ fontSize: 11, color: "var(--m3-on-surface-variant)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {logsSnap.filePath}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="fc-filter-bar" style={{ marginBottom: 14 }}>
+                      <div className="fc-search">
+                        <IconSearch size={15} stroke={1.9} />
+                        <input value={logSearch} onChange={(e) => setLogSearch(e.target.value)} placeholder="搜索日志关键词（如 测速 / 出口 / 防火墙 / Devin）..." />
+                      </div>
+                      {[
+                        ["all", t("logs.all")],
+                        ["ok", "成功"],
+                        ["info", "信息"],
+                        ["warn", "警告"],
+                        ["err", "错误"],
+                      ].map(([lvl, label]) => (
+                        <button key={lvl} className={`fc-chip ${logLevelFilter === lvl ? "active" : ""}`} onClick={() => setLogLevelFilter(lvl)}>
+                          {logLevelFilter === lvl && <IconCheck size={13} stroke={2.4} />}
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="fc-log-list">
+                      {visibleLogs.length === 0 ? (
+                        <div style={{ padding: 28, textAlign: "center", fontSize: 13, color: "var(--m3-on-surface-variant)" }}>
+                          {t("logs.empty")}
+                        </div>
+                      ) : (
+                        visibleLogs.map((ev) => (
+                          <div key={ev.id} className="fc-log-row">
+                            <span className={`fc-dot ${ev.level === "ok" ? "ok" : ev.level === "err" ? "err" : ev.level === "warn" ? "warn" : "neutral"}`} />
+                            <span className="fc-log-time mono">{fmtDateTime(ev.timestamp)}</span>
+                            <span className={`fc-log-lvl ${ev.level}`}>{LVL_LABEL[ev.level] || "信息"}</span>
+                            <span className="fc-log-cat">{CAT_LABEL[ev.category] || ev.category || "系统"}</span>
+                            <span className="fc-log-msg">{ev.message}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {/* SUBTAB 2: LIVE CONNECTIONS + ONE-CLICK BYPASS */}
+                {logsSubTab === "connections" && (() => {
+                  const cq = connSearch.trim().toLowerCase();
+                  const routeLabel = (rk) =>
+                    rk === "direct" ? t("conn.routeDirect")
+                      : rk === "hop2" ? t("conn.routeHop2")
+                      : rk === "reject" ? t("conn.routeReject")
+                      : t("conn.routeHop1");
+                  const list = (connSnap.connections || []).filter((c) => {
+                    if (connRouteFilter !== "all" && c.routeKind !== connRouteFilter) return false;
+                    if (cq && !c.host.toLowerCase().includes(cq) && !c.process.toLowerCase().includes(cq) && !c.rule.toLowerCase().includes(cq)) return false;
+                    return true;
+                  });
+                  const customRules = connSnap.customRules || overview.store.customDailyRules || [];
+                  const doBypass = async (kind, value) => {
+                    if (!value) return;
+                    if (!native) {
+                      showToast(`Demo: ${kind} -> ${value}`);
+                      return;
+                    }
+                    await runAction(() => invoke("add_bypass_rule", { kind, value }), `${value} → DIRECT`);
+                    void refreshConnections();
+                  };
+                  const doRemoveRule = async (rule) => {
+                    if (!native) return;
+                    await runAction(() => invoke("remove_bypass_rule", { rule }), rule);
+                    void refreshConnections();
+                  };
+                  return (
+                    <>
+                      <div className="fc-filter-bar" style={{ marginBottom: 12 }}>
+                        <div className="fc-search">
+                          <IconSearch size={15} stroke={1.9} />
+                          <input value={connSearch} onChange={(e) => setConnSearch(e.target.value)} placeholder={t("conn.searchPlaceholder")} />
+                        </div>
+                        {[
+                          ["all", t("logs.all")],
+                          ["hop2", t("conn.routeHop2")],
+                          ["hop1", t("conn.routeHop1")],
+                          ["direct", t("conn.routeDirect")],
+                        ].map(([rk, label]) => (
+                          <button key={rk} className={`fc-chip ${connRouteFilter === rk ? "active" : ""}`} onClick={() => setConnRouteFilter(rk)}>
+                            {connRouteFilter === rk && <IconCheck size={13} stroke={2.4} />}
+                            <span>{label}</span>
+                          </button>
+                        ))}
+                        <button className="fc-btn tonal sm" onClick={() => void refreshConnections()}>
+                          <IconRefresh size={14} stroke={1.9} />
+                        </button>
+                      </div>
+
+                      {customRules.length > 0 && (
+                        <div className="fc-card tonal" style={{ padding: "12px 16px", marginBottom: 14, gap: 8 }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--m3-on-surface-variant)" }}>
+                            {t("conn.customRulesTitle")} ({customRules.length})
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {customRules.map((rule) => (
+                              <span key={rule} className="dv-rule-chip mono">
+                                <span>{rule}</span>
+                                <button type="button" onClick={() => void doRemoveRule(rule)} title="移除">×</button>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="fc-log-list">
+                        {list.length === 0 ? (
+                          <div style={{ padding: 28, textAlign: "center", fontSize: 13, color: "var(--m3-on-surface-variant)" }}>
+                            {t("conn.empty")}
+                          </div>
+                        ) : (
+                          list.map((c) => (
+                            <div key={c.id} className="dv-conn-row">
+                              <div className="dv-conn-main">
+                                <div className="dv-conn-host mono">
+                                  <span>{c.host}{c.dstPort ? `:${c.dstPort}` : ""}</span>
+                                  <span className={`dv-route-badge ${c.routeKind}`}>{routeLabel(c.routeKind)}</span>
+                                </div>
+                                <div className="dv-conn-meta">
+                                  {c.process && <span className="mono">{c.process}</span>}
+                                  {c.rule && <span>· {c.rule}</span>}
+                                  <span className="mono">· ↓ {fmtBytes(c.download)} ↑ {fmtBytes(c.upload)}</span>
+                                </div>
+                              </div>
+                              {c.routeKind !== "direct" && (
+                                <div className="dv-conn-actions">
+                                  {c.process && (
+                                    <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("process", c.process)}>
+                                      {t("conn.bypassProcess")}
+                                    </button>
+                                  )}
+                                  {c.host && !/^\d+\.\d+\.\d+\.\d+$/.test(c.host) && (
+                                    <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("domain", c.host)}>
+                                      {t("conn.bypassDomain")}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {/* SUBTAB 3: DOMAIN ROUTE TRACE & AI/LEAK AUDIT */}
+                {logsSubTab === "diagnostics" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+                    {/* Card A: Domain Route Trace */}
+                    <div className="fc-card" style={{ padding: "18px 20px", gap: 14 }}>
+                      <div>
+                        <div style={{ fontSize: 15, fontWeight: 700 }}>{t("diag.traceTitle")}</div>
+                        <div style={{ fontSize: 12.5, color: "var(--m3-on-surface-variant)", marginTop: 3 }}>{t("diag.traceSub")}</div>
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <input
+                          className="m3-input mono"
+                          style={{ flex: "1 1 260px" }}
+                          value={traceDomain}
+                          onChange={(e) => setTraceDomain(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") void handleTraceDomain(); }}
+                          placeholder={t("diag.tracePlaceholder")}
+                        />
+                        <button className="fc-btn filled sm" disabled={traceLoading} onClick={() => void handleTraceDomain()}>
+                          {traceLoading ? t("diag.tracing") : t("diag.traceBtn")}
+                        </button>
+                      </div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {["claude.ai", "chatgpt.com", "developer.huawei.com", "github.com", "ip.net.coffee"].map((preset) => (
+                          <button key={preset} className="fc-chip" onClick={() => void handleTraceDomain(preset)}>
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+
+                      {traceResult && (
+                        <div className="dv-trace-result">
+                          <div className="dv-trace-summary">
+                            <span className="mono" style={{ fontWeight: 700 }}>{traceResult.domain}</span>
+                            <span className={`dv-route-badge ${traceResult.routeKind}`}>{traceResult.targetGroup}</span>
+                            <span className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>{traceResult.totalMs} ms</span>
+                            {traceResult.exitIp && (
+                              <span className={`dv-route-badge ${traceResult.pinnedMatch === false ? "reject" : "hop2"} mono`}>
+                                IP: {traceResult.exitIp}{traceResult.pinnedMatch === true ? " ✓" : traceResult.pinnedMatch === false ? " ≠" : ""}
+                              </span>
+                            )}
+                          </div>
+                          <div className="dv-hop-chain">
+                            {(traceResult.hops || []).map((hop, idx) => (
+                              <div key={`${hop.stage}-${idx}`} className={`dv-hop-step ${hop.status}`}>
+                                <div className="dv-hop-head">
+                                  <span className="dv-hop-label">{hop.label}</span>
+                                  {hop.latencyMs != null && <span className="mono dv-hop-ms">{hop.latencyMs} ms</span>}
+                                </div>
+                                <div className="dv-hop-detail mono">{hop.detail}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Card B: Built-in AI Reachability & Leak Audit */}
+                    <div className="fc-card" style={{ padding: "18px 20px", gap: 14 }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                        <div>
+                          <div style={{ fontSize: 15, fontWeight: 700 }}>{t("diag.auditTitle")}</div>
+                          <div style={{ fontSize: 12.5, color: "var(--m3-on-surface-variant)", marginTop: 3 }}>{t("diag.auditSub")}</div>
+                        </div>
+                        <button className="fc-btn filled sm" disabled={auditLoading} onClick={() => void handleRunAudit()}>
+                          {auditLoading ? t("diag.auditing") : t("diag.auditBtn")}
+                        </button>
+                      </div>
+
+                      {auditReport && (
+                        <>
+                          <div className="dv-audit-banner">
+                            <div className={`dv-audit-score ${auditReport.verdict}`}>
+                              <span className="mono">{auditReport.score}</span>
+                              <small>{t("diag.score")}</small>
+                            </div>
+                            <div className="dv-target-grid">
+                              {(auditReport.targets || []).map((tg) => (
+                                <div key={tg.id} className={`dv-target-card ${tg.ok ? "ok" : "err"}`}>
+                                  <div className="dv-target-name">{tg.name}</div>
+                                  <div className="dv-target-detail mono">{tg.detail}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="fc-list-group">
+                            {(auditReport.checks || []).map((ck) => (
+                              <div key={ck.id} className="fc-list-tile">
+                                <div>
+                                  <div className="fc-tile-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                    <span className={`fc-dot ${ck.status}`} />
+                                    <span>{ck.title}</span>
+                                  </div>
+                                  <div className="fc-tile-sub">{ck.detail}</div>
+                                </div>
+                                <span className={`dv-route-badge ${ck.status === "ok" ? "hop2" : ck.status === "warn" ? "hop1" : "reject"} mono`}>
+                                  {ck.value}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* SUBTAB 4: FAILOVER SELF-HEALING TIMELINE */}
+                {logsSubTab === "failover" && (
+                  <>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+                      <div style={{ fontSize: 13, color: "var(--m3-on-surface-variant)" }}>{t("failover.sub")}</div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button className="fc-btn tonal sm" onClick={() => void refreshFailoverEvents()}>
+                          <IconRefresh size={14} stroke={1.9} />
+                        </button>
+                        <button
+                          className="fc-btn outlined sm"
+                          disabled={failoverEvents.length === 0}
+                          onClick={async () => {
+                            if (native) {
+                              const res = await invoke("clear_failover_events");
+                              setFailoverEvents(res || []);
+                            } else {
+                              setFailoverEvents([]);
+                            }
+                          }}
+                        >
+                          {t("logs.clear")}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="fc-log-list">
+                      {failoverEvents.length === 0 ? (
+                        <div style={{ padding: 28, textAlign: "center", fontSize: 13, color: "var(--m3-on-surface-variant)" }}>
+                          {t("failover.empty")}
+                        </div>
+                      ) : (
+                        failoverEvents.map((ev) => (
+                          <div key={ev.id} className="fc-log-row">
+                            <span className={`fc-dot ${ev.ok ? "ok" : "warn"}`} />
+                            <span className="fc-log-time mono">{fmtDateTime(ev.timestamp)}</span>
+                            <span className={`dv-route-badge ${ev.ok ? "hop2" : "hop1"}`}>{ev.kind}</span>
+                            {(ev.fromNode || ev.toNode) && (
+                              <span className="mono" style={{ fontSize: 12, color: "var(--m3-primary)" }}>
+                                {ev.fromNode ? `${ev.fromNode} → ` : ""}{ev.toNode || ""}
+                              </span>
+                            )}
+                            <span className="fc-log-msg">{ev.summary}</span>
+                            {ev.durationMs != null && <span className="mono" style={{ fontSize: 11.5, color: "var(--m3-on-surface-variant)" }}>{ev.durationMs} ms</span>}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </>
+                )}
               </>
             );
           })()}
@@ -2285,6 +2719,29 @@ export function App() {
                             </button>
                           </div>
 
+                          {overview.platform === "windows" && (
+                            <div className="fc-list-tile">
+                              <div>
+                                <div className="fc-tile-title">{t("settings.elevatedTask")}</div>
+                                <div className="fc-tile-sub">{t("settings.elevatedTaskSub")}</div>
+                              </div>
+                              <button
+                                className={`fc-switch ${overview.elevatedServiceTask ? "on" : ""}`}
+                                disabled={busy}
+                                onClick={() => {
+                                  const next = !overview.elevatedServiceTask;
+                                  if (!native) {
+                                    setOverview((p) => ({ ...p, elevatedServiceTask: next }));
+                                    return;
+                                  }
+                                  void runAction(() => invoke("set_elevated_service_task", { enabled: next }), t("settings.elevatedTask"));
+                                }}
+                              >
+                                <span className="fc-switch-thumb">{overview.elevatedServiceTask ? "✓" : ""}</span>
+                              </button>
+                            </div>
+                          )}
+
                           <div className="fc-list-tile">
                             <div>
                               <div className="fc-tile-title">{t("settings.autoStartCore")}</div>
@@ -2350,12 +2807,40 @@ export function App() {
                         </div>
                       </>
                     )}
+                    {isAndroid && (
+                      <div className="fc-list-group" style={{ marginBottom: 24 }}>
+                        <div className="fc-list-tile">
+                          <div>
+                            <div className="fc-tile-title">{t("settings.powerMode")}</div>
+                            <div className="fc-tile-sub">{t("settings.powerModeSub")}</div>
+                          </div>
+                          <select
+                            className="m3-select"
+                            style={{ width: 170, padding: "6px 10px" }}
+                            value={overview.store.androidPowerMode || "standard"}
+                            onChange={(e) => native && runAction(() => invoke("update_settings", { patch: { androidPowerMode: e.target.value } }), t("settings.powerMode"))}
+                          >
+                            <option value="standard">{t("settings.powerStandard")}</option>
+                            <option value="saver">{t("settings.powerSaver")}</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
                   </>
                 )}
 
                 {/* TAB 2: NETWORK & FAILOVER */}
                 {settingsTab === "network" && (
                   <>
+                    {overview.store.tunEnabled && overview.core.running && overview.tunCheck && !overview.tunCheck.effective && (
+                      <div className="dv-tun-alert" style={{ marginBottom: 16 }}>
+                        <span className="fc-dot err" />
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 13 }}>{t("settings.tunWarnTitle")}</div>
+                          <div style={{ fontSize: 12, opacity: 0.88 }}>{overview.tunCheck.detail}</div>
+                        </div>
+                      </div>
+                    )}
                     <div className="fc-section-label">{t("settings.network")}</div>
                     <div className="fc-list-group" style={{ marginBottom: 24 }}>
                       <div className="fc-list-tile">
