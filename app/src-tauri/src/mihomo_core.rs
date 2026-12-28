@@ -317,7 +317,7 @@ pub fn find_core_binary(app_data_dir: &Path, override_path: Option<&str>) -> Opt
         if let Some(lib_dir) = crate::android_bridge::native_library_dir() {
             let p = lib_dir.join("libmihomo.so");
             if p.is_file() {
-                return Some((p, "HopWay Android 内置内核 (Mihomo)".into()));
+                return Some((p, "DuoVect Android 内置内核 (Mihomo)".into()));
             }
         }
     }
@@ -334,7 +334,7 @@ pub fn find_core_binary(app_data_dir: &Path, override_path: Option<&str>) -> Opt
 
     let managed = core_dir(app_data_dir).join(bin_name);
     if managed.is_file() {
-        return Some((managed, "HopWay 独立内置内核".into()));
+        return Some((managed, "DuoVect 独立内置内核".into()));
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(parent) = exe.parent() {

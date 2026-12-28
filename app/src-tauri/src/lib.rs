@@ -74,11 +74,15 @@ struct TrayInner {
     status_item: MenuItem<tauri::Wry>,
     route_item: MenuItem<tauri::Wry>,
     core_item: MenuItem<tauri::Wry>,
+    probe_item: MenuItem<tauri::Wry>,
+    mode_submenu: Submenu<tauri::Wry>,
     sysproxy_item: MenuItem<tauri::Wry>,
     mode_rule_item: MenuItem<tauri::Wry>,
     mode_global_item: MenuItem<tauri::Wry>,
     mode_direct_item: MenuItem<tauri::Wry>,
+    main_item: MenuItem<tauri::Wry>,
     widget_item: MenuItem<tauri::Wry>,
+    quit_item: MenuItem<tauri::Wry>,
     last_visual: Option<(tray_icon::TrayVisualState, bool, u32)>,
     last_tooltip: String,
 }
@@ -180,7 +184,7 @@ pub(crate) fn region_from_node_name(name: &str) -> Option<String> {
 }
 
 fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path().app_data_dir().map_err(|_| "无法定位 HopWay 数据目录".into())
+    app.path().app_data_dir().map_err(|_| "无法定位 DuoVect 数据目录".into())
 }
 
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -541,8 +545,35 @@ async fn rotate_relay_once(app: &tauri::AppHandle, st: &RuntimeState) -> Result<
     Ok(())
 }
 
+fn is_en_locale(ui_language: &str) -> bool {
+    match ui_language.trim().to_ascii_lowercase().as_str() {
+        "en" => true,
+        "zh" => false,
+        _ => {
+            #[cfg(windows)]
+            {
+                #[link(name = "kernel32")]
+                extern "system" {
+                    fn GetUserDefaultUILanguage() -> u16;
+                }
+                let lang_id = unsafe { GetUserDefaultUILanguage() };
+                (lang_id & 0x03FF) != 0x04
+            }
+            #[cfg(not(windows))]
+            {
+                let lang = std::env::var("LC_ALL")
+                    .or_else(|_| std::env::var("LANG"))
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                !lang.starts_with("zh")
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekeeper::GatekeeperSnapshot) {
+    let en = is_en_locale(&cfg.ui_language);
     let core_running = app
         .try_state::<RuntimeState>()
         .map(|st| st.mihomo.is_running())
@@ -551,9 +582,17 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
         .pinned_ip
         .as_deref()
         .or(gate.observed_ip.as_deref())
-        .unwrap_or("未锁定");
+        .unwrap_or(if en { "Unlocked" } else { "未锁定" });
     let title = if !core_running {
-        "DuoVect · 已停止".to_owned()
+        if en { "DuoVect · Stopped".to_owned() } else { "DuoVect · 已停止".to_owned() }
+    } else if en {
+        match gate.state.as_str() {
+            "open" => format!("🟢 Exit Locked · {ip}"),
+            "tripped" => "🔴 Tripped (Fail-Closed)".to_owned(),
+            "recovering" => "🟠 Auto-recovering...".to_owned(),
+            "verifying" => "🟠 Verifying static exit...".to_owned(),
+            _ => "🔵 Daily proxy active (no static exit)".to_owned(),
+        }
     } else {
         match gate.state.as_str() {
             "open" => format!("🟢 出口已锁定 · {ip}"),
@@ -563,10 +602,20 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
             _ => "🔵 日常代理运行中（待配静态出口）".to_owned(),
         }
     };
-    let mode_label = if cfg.android_vpn_mode == "ai_only" { "AI 专属护航" } else { "全局智能分流" };
-    let relay = cfg.active_relay.as_deref().unwrap_or("未选中转");
+    let mode_label = if cfg.android_vpn_mode == "ai_only" {
+        if en { "AI Guard Only" } else { "AI 专属护航" }
+    } else if en {
+        "Global Split"
+    } else {
+        "全局智能分流"
+    };
+    let relay = cfg.active_relay.as_deref().unwrap_or(if en { "No Relay" } else { "未选中转" });
     let subtitle = if gate.state == "tripped" {
-        gate.trip_reason.clone().unwrap_or_else(|| format!("模式：{mode_label} · 已切断 AI 连接"))
+        gate.trip_reason.clone().unwrap_or_else(|| {
+            if en { format!("Mode: {mode_label} · AI connections cut") } else { format!("模式：{mode_label} · 已切断 AI 连接") }
+        })
+    } else if en {
+        format!("Mode: {mode_label} · Relay: {relay}")
     } else {
         format!("模式：{mode_label} · 中转：{relay}")
     };
@@ -575,6 +624,7 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
 
 #[cfg(not(target_os = "android"))]
 fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekeeper::GatekeeperSnapshot) {
+    let en = is_en_locale(&cfg.ui_language);
     let core_running = app
         .try_state::<RuntimeState>()
         .map(|st| st.mihomo.is_running())
@@ -588,44 +638,104 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
     if let Ok(mut guard) = handles.0.lock() {
         if let Some(inner) = guard.as_mut() {
             let tun_suffix = if core_running && tun_active { " · TUN" } else { "" };
-            let state_label = match gate.state.as_str() {
-                "open" => format!("🟢 Net Cage：已锁定放行{tun_suffix}"),
-                "tripped" => "🔴 Net Cage：已熔断拦截（断开保护）".into(),
-                "recovering" => "🟠 Net Cage：自动恢复复检中".into(),
-                "verifying" => "🟠 Net Cage：正在校验出口".into(),
-                "unconfigured" if core_running => format!("🔵 日常代理运行中{tun_suffix}（待配静态出口）"),
-                "unconfigured" => "⚪ Net Cage：待配置静态出口".into(),
-                _ => "⚪ Net Cage：内核已停止".into(),
+            let state_label = if en {
+                match gate.state.as_str() {
+                    "open" => format!("🟢 Net Cage: Locked{tun_suffix}"),
+                    "tripped" => "🔴 Net Cage: Tripped (Blocked)".into(),
+                    "recovering" => "🟠 Net Cage: Auto-recovering".into(),
+                    "verifying" => "🟠 Net Cage: Verifying exit".into(),
+                    "unconfigured" if core_running => format!("🔵 Daily Proxy Active{tun_suffix} (No Static Exit)"),
+                    "unconfigured" => "⚪ Net Cage: Exit Unconfigured".into(),
+                    _ => "⚪ Net Cage: Core Stopped".into(),
+                }
+            } else {
+                match gate.state.as_str() {
+                    "open" => format!("🟢 Net Cage：已锁定放行{tun_suffix}"),
+                    "tripped" => "🔴 Net Cage：已熔断拦截（断开保护）".into(),
+                    "recovering" => "🟠 Net Cage：自动恢复复检中".into(),
+                    "verifying" => "🟠 Net Cage：正在校验出口".into(),
+                    "unconfigured" if core_running => format!("🔵 日常代理运行中{tun_suffix}（待配静态出口）"),
+                    "unconfigured" => "⚪ Net Cage：待配置静态出口".into(),
+                    _ => "⚪ Net Cage：内核已停止".into(),
+                }
             };
-            let relay = cfg.active_relay.as_deref().unwrap_or("未选中转");
+            let relay = cfg.active_relay.as_deref().unwrap_or(if en { "No Relay" } else { "未选中转" });
             let ip = gate
                 .pinned_ip
                 .as_deref()
                 .or(gate.observed_ip.as_deref())
-                .unwrap_or("未锁定");
-            let route_text = format!("链路：{relay} → {ip}");
+                .unwrap_or(if en { "Unlocked" } else { "未锁定" });
+            let route_text = if en {
+                format!("Route: {relay} → {ip}")
+            } else {
+                format!("链路：{relay} → {ip}")
+            };
             let tooltip = match gate.state.as_str() {
                 "tripped" => {
-                    let reason = gate.trip_reason.as_deref().unwrap_or("出口异常已阻断");
-                    format!("DuoVect · 已熔断拦截\n{reason}")
+                    let reason = gate.trip_reason.as_deref().unwrap_or(if en { "Exit blocked" } else { "出口异常已阻断" });
+                    if en { format!("DuoVect · Tripped\n{reason}") } else { format!("DuoVect · 已熔断拦截\n{reason}") }
                 }
-                _ if !core_running => "DuoVect · 内核已停止（点击打开菜单）".into(),
+                _ if !core_running => if en {
+                    "DuoVect · Core Stopped (Click to open)".into()
+                } else {
+                    "DuoVect · 内核已停止（点击打开菜单）".into()
+                },
                 _ => format!("DuoVect · {}\n{route_text}", state_label.trim_start_matches(|c: char| !c.is_ascii_alphabetic() && !('\u{4e00}'..='\u{9fff}').contains(&c)).trim()),
             };
 
             let _ = inner.status_item.set_text(&state_label);
             let _ = inner.route_item.set_text(&route_text);
-            let _ = inner.core_item.set_text(if core_running { "⏹ 停止双跳护航" } else { "▶ 启动双跳护航" });
+            let _ = inner.core_item.set_text(if core_running {
+                if en { "⏹ Stop Two-Hop Guard" } else { "⏹ 停止双跳护航" }
+            } else if en {
+                "▶ Start Two-Hop Guard"
+            } else {
+                "▶ 启动双跳护航"
+            });
+            let _ = inner.probe_item.set_text(if en { "🛡 Probe Exit IP Now" } else { "🛡 立即复检出口 IP" });
+            let _ = inner.mode_submenu.set_text(if en { "🌐 Outbound Mode" } else { "🌐 出站模式" });
             let sys_on = sysproxy::read_status(cfg.daily_port).matches_hopway;
-            let _ = inner.sysproxy_item.set_text(if sys_on { "✓ 系统代理：已开启" } else { "○ 系统代理：已关闭" });
-            let _ = inner.mode_rule_item.set_text(if cfg.daily_mode == "rule" { "● 智能分流（国内直连）" } else { "   智能分流（国内直连）" });
-            let _ = inner.mode_global_item.set_text(if cfg.daily_mode == "global" { "● 全局静态" } else { "   全局静态" });
-            let _ = inner.mode_direct_item.set_text(if cfg.daily_mode == "direct" { "● 直连" } else { "   直连" });
+            let _ = inner.sysproxy_item.set_text(if sys_on {
+                if en { "✓ System Proxy: On" } else { "✓ 系统代理：已开启" }
+            } else if en {
+                "○ System Proxy: Off"
+            } else {
+                "○ 系统代理：已关闭"
+            });
+            let _ = inner.mode_rule_item.set_text(if cfg.daily_mode == "rule" {
+                if en { "● Rule (CN Direct)" } else { "● 智能分流（国内直连）" }
+            } else if en {
+                "   Rule (CN Direct)"
+            } else {
+                "   智能分流（国内直连）"
+            });
+            let _ = inner.mode_global_item.set_text(if cfg.daily_mode == "global" {
+                if en { "● Global Static" } else { "● 全局静态" }
+            } else if en {
+                "   Global Static"
+            } else {
+                "   全局静态"
+            });
+            let _ = inner.mode_direct_item.set_text(if cfg.daily_mode == "direct" {
+                if en { "● Direct" } else { "● 直连" }
+            } else if en {
+                "   Direct"
+            } else {
+                "   直连"
+            });
+            let _ = inner.main_item.set_text(if en { "🖥 Open DuoVect" } else { "🖥 打开 DuoVect 主界面" });
             let widget_visible = app
                 .get_webview_window("widget")
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
-            let _ = inner.widget_item.set_text(if widget_visible { "📌 隐藏贴边小组件" } else { "📌 显示贴边小组件" });
+            let _ = inner.widget_item.set_text(if widget_visible {
+                if en { "📌 Hide Edge Widget" } else { "📌 隐藏贴边小组件" }
+            } else if en {
+                "📌 Show Edge Widget"
+            } else {
+                "📌 显示贴边小组件"
+            });
+            let _ = inner.quit_item.set_text(if en { "⏻ Quit DuoVect (Close AI Cage)" } else { "⏻ 退出 DuoVect（同步关闭 AI Cage）" });
             if inner.last_visual != Some(visual_key) {
                 let img = tray_icon::icon_for_state_styled(visual, taskbar_dark, tray_px);
                 if inner.tray.set_icon(Some(img)).is_ok() {
@@ -664,7 +774,7 @@ fn cleanup_on_exit(state: &RuntimeState) {
         state.logger.append(
             "info",
             Some("cage"),
-            format!("HopWay 退出：已同步关闭 {closed} 个由 AI Cage 启动的应用（{}）", names.join("、")),
+            format!("DuoVect 退出：已同步关闭 {closed} 个由 AI Cage 启动的应用（{}）", names.join("、")),
         );
     }
     state.mihomo.stop();
@@ -672,7 +782,7 @@ fn cleanup_on_exit(state: &RuntimeState) {
     state.sysproxy.restore_on_exit();
     state.sysproxy.disable_if_pointing_to(daily_port);
     sysproxy::flush_system_dns();
-    state.logger.append("info", Some("system"), "HopWay 已退出，已停止内置 Mihomo 并恢复日常系统代理");
+    state.logger.append("info", Some("system"), "DuoVect 已退出，已停止内置 Mihomo 并恢复日常系统代理");
 }
 
 fn build_overview(app: &tauri::AppHandle, state: &RuntimeState) -> Result<AppOverview, String> {
@@ -1266,6 +1376,12 @@ async fn update_settings(
         if let Some(url) = patch.update_manifest_url {
             cfg.update_manifest_url = url.trim().to_owned();
         }
+        if let Some(lang) = patch.ui_language {
+            let norm = lang.trim().to_ascii_lowercase();
+            if ["auto", "zh", "en"].contains(&norm.as_str()) {
+                cfg.ui_language = norm;
+            }
+        }
         store::save(&path, &cfg)?;
         cfg.clone()
     };
@@ -1560,7 +1676,7 @@ async fn clear_all_firewall_locks(state: State<'_, RuntimeState>) -> Result<(), 
     tauri::async_runtime::spawn_blocking(firewall::clear_all_locks)
         .await
         .map_err(|_| "清理防火墙规则失败")??;
-    state.gatekeeper.push_log("info", "已清理 HopWay 的进程保护防火墙规则");
+    state.gatekeeper.push_log("info", "已清理 DuoVect 的进程保护防火墙规则");
     Ok(())
 }
 
@@ -1588,7 +1704,7 @@ async fn download_and_install_update(
         let cfg = state.config.lock().unwrap();
         state.mihomo.is_running().then_some(cfg.daily_port)
     };
-    state.gatekeeper.push_log("info", format!("正在下载 HopWay OTA 更新包：{url}"));
+    state.gatekeeper.push_log("info", format!("正在下载 DuoVect OTA 更新包：{url}"));
     let downloaded = tauri::async_runtime::spawn_blocking(move || {
         updater::download_and_verify_update(&url, &sha256, &dir, proxy_port)
     })
@@ -1604,7 +1720,7 @@ async fn download_and_install_update(
             tokio::time::sleep(std::time::Duration::from_millis(260)).await;
             exit_app.exit(0);
         });
-        Ok("更新包已校验完成，HopWay 正在自动替换并重启...".into())
+        Ok("更新包已校验完成，DuoVect 正在自动替换并重启...".into())
     } else {
         Ok("已校验并调起系统安装器，请在弹窗中点击「更新」完成升级".into())
     }
@@ -1718,7 +1834,7 @@ async fn launch_caged(
     let existing_pid = {
         let mut tracked = state.launched_cage_apps.lock().unwrap();
         if state.exit_cleaned.load(Ordering::SeqCst) {
-            return Err("HopWay 正在退出".into());
+            return Err("DuoVect 正在退出".into());
         }
         tracked.retain_mut(launcher::TrackedCagedProcess::is_running);
         if target_app.is_ai_app() {
@@ -1761,7 +1877,7 @@ async fn launch_caged(
     {
         let mut tracked = state.launched_cage_apps.lock().unwrap();
         if state.exit_cleaned.load(Ordering::SeqCst) {
-            return Err("HopWay 正在退出".into());
+            return Err("DuoVect 正在退出".into());
         }
         tracked.retain_mut(launcher::TrackedCagedProcess::is_running);
         tracked.push(process);
@@ -2322,7 +2438,7 @@ pub fn run() {
             if seeded_from_bundle {
                 persistent_logger.append("info", Some("system"), "已自动导入随包附带的便携配置种子（已使用本机账户重新加密保存）");
             }
-            persistent_logger.append("info", Some("system"), format!("HopWay 已启动（管理员权限：{}）", if firewall::is_elevated() { "是" } else { "否" }));
+            persistent_logger.append("info", Some("system"), format!("DuoVect 已启动（管理员权限：{}）", if firewall::is_elevated() { "是" } else { "否" }));
 
             let mihomo = Arc::new(mihomo_core::MihomoManager::default());
             let gate = gatekeeper::Gatekeeper::new(cage_port, upstream_port);
@@ -2476,7 +2592,7 @@ pub fn run() {
                             if let Some(st) = ota_app.try_state::<RuntimeState>() {
                                 st.gatekeeper.push_log(
                                     "info",
-                                    format!("发现 HopWay 新版本 v{}（当前 v{}），可在「设置」中一键升级", res.latest_version, res.current_version),
+                                    format!("发现 DuoVect 新版本 v{}（当前 v{}），可在「设置」中一键升级", res.latest_version, res.current_version),
                                 );
                             }
                             let _ = ota_app.emit("hopway:ota-available", res);
@@ -2776,11 +2892,15 @@ pub fn run() {
                     status_item,
                     route_item,
                     core_item,
+                    probe_item,
+                    mode_submenu,
                     sysproxy_item,
                     mode_rule_item,
                     mode_global_item,
                     mode_direct_item,
+                    main_item,
                     widget_item,
+                    quit_item,
                     last_visual: Some((
                         tray_icon::TrayVisualState::Stopped,
                         initial_tray_style.0,
@@ -2911,7 +3031,7 @@ pub fn run() {
             relaunch_as_admin,
         ])
         .build(tauri::generate_context!())
-        .expect("HopWay failed to build")
+        .expect("DuoVect failed to build")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(st) = app_handle.try_state::<RuntimeState>() {

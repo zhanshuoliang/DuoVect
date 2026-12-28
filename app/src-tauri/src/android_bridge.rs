@@ -474,7 +474,7 @@ mod imp {
         if ok {
             Ok(())
         } else {
-            Err("未能调起 Android 安装器，请在系统设置中允许 HopWay「安装未知应用」".into())
+            Err("未能调起 Android 安装器，请在系统设置中允许 DuoVect「安装未知应用」".into())
         }
     }
 }

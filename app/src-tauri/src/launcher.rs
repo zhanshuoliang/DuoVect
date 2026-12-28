@@ -1263,7 +1263,7 @@ pub fn launch_caged_terminal(cage_port: u16, timezone: &str) -> Result<String, S
     #[cfg(windows)]
     {
         let banner = format!(
-            "Write-Host '[HopWay AI Cage] 门卫代理 {http_proxy} · TZ={tz} 已注入（仅当前终端生效）' -ForegroundColor Green; Write-Host '可直接运行 claude / codex / gemini 等 CLI 工具，关闭终端即自动恢复。' -ForegroundColor DarkGray"
+            "Write-Host '[DuoVect AI Cage] 门卫代理 {http_proxy} · TZ={tz} 已注入（仅当前终端生效）' -ForegroundColor Green; Write-Host '可直接运行 claude / codex / gemini 等 CLI 工具，关闭终端即自动恢复。' -ForegroundColor DarkGray"
         );
         let wt = env::var_os("LOCALAPPDATA")
             .map(|l| PathBuf::from(l).join("Microsoft\\WindowsApps\\wt.exe"))
@@ -1273,7 +1273,7 @@ pub fn launch_caged_terminal(cage_port: u16, timezone: &str) -> Result<String, S
             c.args([
                 "new-tab",
                 "--title",
-                "HopWay AI Cage CLI",
+                "DuoVect AI Cage CLI",
                 "powershell.exe",
                 "-NoLogo",
                 "-NoExit",
@@ -1309,7 +1309,7 @@ pub fn launch_caged_terminal(cage_port: u16, timezone: &str) -> Result<String, S
     #[cfg(target_os = "macos")]
     {
         let shell_cmd = format!(
-            "export HTTP_PROXY={http_proxy} HTTPS_PROXY={http_proxy} ALL_PROXY={http_proxy} NO_PROXY=127.0.0.1,localhost,::1 NODE_USE_ENV_PROXY=1 TZ={tz}; clear; echo '[HopWay AI Cage] Gatekeeper {http_proxy} (TZ={tz}) active for this terminal.'"
+            "export HTTP_PROXY={http_proxy} HTTPS_PROXY={http_proxy} ALL_PROXY={http_proxy} NO_PROXY=127.0.0.1,localhost,::1 NODE_USE_ENV_PROXY=1 TZ={tz}; clear; echo '[DuoVect AI Cage] Gatekeeper {http_proxy} (TZ={tz}) active for this terminal.'"
         );
         let script = format!("tell application \"Terminal\" to do script \"{}\"\ntell application \"Terminal\" to activate", shell_cmd.replace('"', "\\\""));
         Command::new("/usr/bin/osascript")

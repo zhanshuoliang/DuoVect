@@ -17,6 +17,7 @@ import { CagedAppModal, CustomProxyModal, SubscriptionModal } from "./Modals.jsx
 import { ObsidianDashboard } from "./ObsidianDashboard.jsx";
 import titleLight from "./assets/duovect/title-on-light.svg";
 import titleDark from "./assets/duovect/title-on-dark.svg";
+import { LANG_KEY, makeT, resolveLang } from "./i18n.js";
 import {
   AddProfileMenuDialog, CheckupSheet, CoreLogsSheet, FirewallSheet,
   RulesSheet, ThemeSheet,
@@ -299,6 +300,10 @@ export function App() {
   const [logLevelFilter, setLogLevelFilter] = useState("all");
   const [logSearch, setLogSearch] = useState("");
   const [androidPkgInput, setAndroidPkgInput] = useState("");
+  const [settingsTab, setSettingsTab] = useState("general");
+  const [langMode, setLangMode] = useState(() => localStorage.getItem(LANG_KEY) || "auto");
+  const resolvedLang = useMemo(() => resolveLang(langMode), [langMode]);
+  const t = useMemo(() => makeT(resolvedLang), [resolvedLang]);
   const seedFileRef = useRef(null);
   const isAndroid = overview.platform === "android";
 
@@ -338,6 +343,7 @@ export function App() {
     const onStorage = (e) => {
       if (e.key === THEME_MODE_KEY && e.newValue) setThemeMode(e.newValue);
       if (e.key === SEED_KEY && e.newValue) setSeed(e.newValue);
+      if (e.key === LANG_KEY && e.newValue) setLangMode(e.newValue);
     };
     window.addEventListener("storage", onStorage);
     return () => {
@@ -366,6 +372,10 @@ export function App() {
       setManualPinInput(data.store.manualPinnedIp || "");
       setDailyPortInput(String(data.store.dailyPort || 7897));
       setOtaUrlInput(data.store.updateManifestUrl || "");
+      if (data.store.uiLanguage) {
+        setLangMode(data.store.uiLanguage);
+        localStorage.setItem(LANG_KEY, data.store.uiLanguage);
+      }
     } catch (err) {
       showToast(String(err));
     }
@@ -1055,24 +1065,24 @@ export function App() {
             alt="DuoVect"
             draggable={false}
           />
-          {!isAndroid && overview.isElevated && <span className="fc-admin-tag">管理员</span>}
-          {isAndroid && <span className="fc-admin-tag">{overview.store.androidVpnMode === "ai_only" ? "AI 专属护航" : "全局分流"}</span>}
+          {!isAndroid && overview.isElevated && <span className="fc-admin-tag">{t("title.admin")}</span>}
+          {isAndroid && <span className="fc-admin-tag">{overview.store.androidVpnMode === "ai_only" ? t("dash.modeAiOnly") : t("dash.globalSplit")}</span>}
         </div>
         <div className="fc-win-controls">
           {otaInfo?.hasUpdate && (
             <button
               className="hw-ghost-pill active"
               style={{ height: 24, padding: "0 9px", fontSize: 11, marginRight: 4 }}
-              onClick={() => setPage("settings")}
-              title={`发现新版本 v${otaInfo.latestVersion}，点击前往升级`}
+              onClick={() => { setPage("settings"); setSettingsTab("tools"); }}
+              title={`v${otaInfo.latestVersion}`}
             >
               ✨ v{otaInfo.latestVersion}
             </button>
           )}
-          <button className="fc-win-btn" onClick={() => setActiveSheet("theme")} title="外观与主题"><IconPalette size={16} stroke={1.8} /></button>
+          <button className="fc-win-btn" onClick={() => setActiveSheet("theme")} title={t("title.theme")}><IconPalette size={16} stroke={1.8} /></button>
           {!isAndroid && (
             <>
-              <button className="fc-win-btn" onClick={() => native && invoke("show_widget")} title="显示悬浮窗"><IconLock size={15} stroke={1.85} /></button>
+              <button className="fc-win-btn" onClick={() => native && invoke("show_widget")} title={t("title.widget")}><IconLock size={15} stroke={1.85} /></button>
               <button className="fc-win-btn" onClick={() => native && invoke("minimize_main")} title="最小化"><IconMinus size={15} stroke={1.85} /></button>
               <button className="fc-win-btn" onClick={() => native && invoke("toggle_maximize_main").then(setMaximized)} title="最大化"><IconSquare size={13} stroke={1.85} /></button>
               <button className="fc-win-btn close" onClick={() => native && invoke("hide_main")} title="隐藏到托盘"><IconX size={15} stroke={1.85} /></button>
@@ -1087,12 +1097,13 @@ export function App() {
           {RAIL_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = page === item.id;
+            const navKey = { dashboard: "nav.dashboard", proxies: "nav.proxies", "ai-cage": "nav.aiCage", profiles: "nav.profiles", logs: "nav.logs", settings: "nav.settings" }[item.id];
             return (
               <button key={item.id} className={`fc-rail-item ${active ? "active" : ""}`} onClick={() => setPage(item.id)}>
                 <span className="fc-rail-pill">
                   <Icon size={20} stroke={active ? 2.15 : 1.75} />
                 </span>
-                <span>{item.label}</span>
+                <span>{navKey ? t(navKey) : item.label}</span>
               </button>
             );
           })}
@@ -1125,6 +1136,7 @@ export function App() {
                 waveform={waveform}
                 claudeLaunched={claudeLaunched}
                 Flag={Flag}
+                t={t}
                 onSelectRelay={handleSelectRelay}
                 onDailyMode={handleDailyMode}
                 onToggleTun={handleToggleTun}
@@ -1164,7 +1176,7 @@ export function App() {
           {page === "proxies" && (
             <>
               <div className="fc-page-head">
-                <h1 className="fc-page-title">代理</h1>
+                <h1 className="fc-page-title">{t("proxies.title")}</h1>
                 <div style={{ display: "flex", gap: 8 }}>
                   {proxyTab === "relay" && (
                     <button className="fc-btn tonal sm" disabled={testingDelays || !overview.core.running} onClick={handleTestAllDelays}>
@@ -1629,13 +1641,13 @@ export function App() {
                     <button
                       className="fc-btn outlined sm"
                       disabled={busy || !overview.core.running}
-                      onClick={() => native && runAction(() => invoke("drill_trip"), "已触发熔断演练：连接已切断，等待连续验对自动恢复")}
+                      onClick={() => native && runAction(() => invoke("drill_trip"), t("dash.drillTrip"))}
                     >
-                      演练熔断
+                      {t("dash.drillTrip")}
                     </button>
                     <button className="fc-btn filled sm" onClick={() => setAppModal({ initial: null, kind: "ai_custom" })}>
                       <IconPlus size={15} stroke={2.3} />
-                      <span>添加应用</span>
+                      <span>{t("cage.addApp")}</span>
                     </button>
                   </div>
                 </div>
@@ -1656,33 +1668,33 @@ export function App() {
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <Flag code={exitFlagCode} />
                       <span style={{ fontSize: 15, fontWeight: 700 }}>
-                        AI 专属干净出口：<span className="mono">{overview.gate.state === "tripped" ? "BLOCKED" : pinnedDisplay}</span>
+                        {t("cage.cleanExit")}<span className="mono">{overview.gate.state === "tripped" ? "BLOCKED" : pinnedDisplay}</span>
                       </span>
                       <span className={`fc-badge sm ${gateVis.cls}`}>{gateVis.label}</span>
                     </div>
                     <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>
-                      门卫 127.0.0.1:{overview.store.cagePort} · {overview.gate.activeConnections} 条活跃连接
+                      {t("cage.gateInfo", { port: overview.store.cagePort, count: overview.gate.activeConnections })}
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-                    <p className="m3-muted" style={{ margin: 0 }}>从此页启动的应用与终端均经过 Fail-Closed 门卫，出口漂移瞬间切断。</p>
+                    <p className="m3-muted" style={{ margin: 0 }}>{t("cage.desc")}</p>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <button
                         className="fc-btn tonal sm"
                         disabled={busy || blocked}
-                        title={blocked ? gateVis.label : "打开已注入门卫代理的独立终端，可直接跑 claude / codex / gemini CLI"}
+                        title={blocked ? gateVis.label : t("cage.openTerminal")}
                         onClick={handleLaunchCagedTerminal}
                       >
                         <IconTerminal2 size={15} stroke={1.9} />
-                        <span>打开受保护终端</span>
+                        <span>{t("cage.openTerminal")}</span>
                       </button>
                       <button
                         className="fc-btn outlined sm"
-                        title="复制 PowerShell / Bash 门卫环境变量命令"
+                        title={t("cage.copyCli")}
                         onClick={handleCopyCliEnv}
                       >
                         <IconCopy size={14} stroke={1.9} />
-                        <span>复制 CLI 代理</span>
+                        <span>{t("cage.copyCli")}</span>
                       </button>
                     </div>
                   </div>
@@ -1695,7 +1707,7 @@ export function App() {
                     const meta = AI_META[app.kind] || { tag: "AI", accent: "var(--m3-primary)", subtitle: "自定义受保护应用", desc: "", found: true, exeCount: 1 };
                     const managedRunning = (overview.launchedCageAppIds || []).includes(app.id);
                     const appIconUrl = overview.detected.appIcons?.[app.id];
-                    const tzLabel = !app.timezone || app.timezone.toLowerCase() === "auto" ? "自动跟随出口" : app.timezone;
+                    const tzLabel = !app.timezone || app.timezone.toLowerCase() === "auto" ? t("cage.tzAuto") : app.timezone;
                     return (
                       <div key={app.id} className={`fc-ai-card ${managedRunning && !blocked ? "managed" : ""}`}>
                         <div className="fc-ai-head">
@@ -1767,7 +1779,7 @@ export function App() {
                               onClick={() => handleLaunchApp(app.id)}
                             >
                               <IconExternalLink size={15} stroke={2} />
-                              <span>{blocked ? gateVis.label : managedRunning ? "切换到窗口" : "通过 AI Cage 打开"}</span>
+                              <span>{blocked ? gateVis.label : managedRunning ? t("cage.switchWindow") : t("cage.openViaCage")}</span>
                             </button>
                           </div>
                         </div>
@@ -1921,7 +1933,7 @@ export function App() {
             return (
               <>
                 <div className="fc-page-head">
-                  <h1 className="fc-page-title">配置</h1>
+                  <h1 className="fc-page-title">{t("profiles.title")}</h1>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     {hasUrlSub && (
                       <button
@@ -2066,7 +2078,7 @@ export function App() {
             return (
               <>
                 <div className="fc-page-head">
-                  <h1 className="fc-page-title">运行日志</h1>
+                  <h1 className="fc-page-title">{t("logs.title")}</h1>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button className="fc-btn tonal sm" onClick={() => void refreshLogs()}>
                       <IconRefresh size={15} stroke={1.9} />
@@ -2148,409 +2160,463 @@ export function App() {
             );
           })()}
 
-          {/* ==================== PAGE 5: SETTINGS (UNIFIED SETTINGS + TOOLS) ==================== */}
-          {page === "settings" && (
-            <>
-              <div className="fc-page-head">
-                <h1 className="fc-page-title">设置</h1>
-              </div>
-
-              {/* Section 1: Appearance & Theme (inline) */}
-              <div className="fc-section-label">外观与主题</div>
-              <div className="fc-card" style={{ marginBottom: 18, gap: 16 }}>
-                <div style={{ display: "grid", gap: 10 }}>
-                  <div className="fc-row-label">主题模式</div>
-                  <div className="fc-mode-grid">
+          {/* ==================== PAGE 5: SETTINGS (REORGANIZED 3-TAB LAYOUT) ==================== */}
+          {page === "settings" && (() => {
+            const changeLangMode = (next) => {
+              setLangMode(next);
+              localStorage.setItem(LANG_KEY, next);
+              if (native) {
+                void runAction(
+                  () => invoke("update_settings", { patch: { uiLanguage: next } }),
+                  next === "en" ? "Language switched to English" : next === "zh" ? "界面语言已切换为简体中文" : "已设为跟随系统语言"
+                );
+              }
+            };
+            return (
+              <>
+                <div className="fc-page-head" style={{ flexWrap: "wrap", gap: 12 }}>
+                  <h1 className="fc-page-title">{t("settings.title")}</h1>
+                  <div className="fc-settings-tabs" role="tablist">
                     {[
-                      ["auto", "跟随系统", IconDeviceDesktop, IconDeviceDesktop],
-                      ["light", "浅色", IconSun, IconSunFilled],
-                      ["dark", "深色", IconMoon, IconMoonFilled],
-                    ].map(([id, label, Icon, ActiveIcon]) => {
-                      const active = themeMode === id;
-                      const RenderIcon = active ? ActiveIcon : Icon;
-                      return (
-                        <button key={id} className={`fc-mode-card ${active ? "active" : ""}`} onClick={() => changeThemeMode(id)}>
-                          <RenderIcon size={20} stroke={active ? 2.1 : 1.75} />
-                          <span>{active ? `✓ ${label}` : label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-                  <div>
-                    <div className="fc-row-label">动态主题色（Material You）</div>
-                    <div className="fc-row-sub">即时切换全局强调色与导航高亮色</div>
-                  </div>
-                  <div className="fc-swatches">
-                    {SEED_OPTIONS.map((item) => {
-                      const active = seed === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          className={`fc-swatch ${active ? "active" : ""}`}
-                          style={{ backgroundColor: item.color }}
-                          title={item.label}
-                          onClick={() => changeSeed(item.id)}
-                        >
-                          {active && <IconCheck size={18} stroke={2.4} />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 2: Startup & Auto-Run */}
-              <div className="fc-section-label">启动与自运行</div>
-              <div className="fc-list-group" style={{ marginBottom: 18 }}>
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">开机自启</div>
-                    <div className="fc-tile-sub">登录系统时自动启动 DuoVect（Windows 注册表 / macOS LaunchAgent）</div>
-                  </div>
-                  <button
-                    className={`fc-switch ${overview.launchAtLogin ? "on" : ""}`}
-                    disabled={busy}
-                    onClick={() => {
-                      const next = !overview.launchAtLogin;
-                      if (!native) {
-                        setOverview((p) => ({ ...p, launchAtLogin: next }));
-                        return;
-                      }
-                      void runAction(() => invoke("set_launch_at_login", { enabled: next }), next ? "已开启开机自启" : "已关闭开机自启");
-                    }}
-                  >
-                    <span className="fc-switch-thumb">{overview.launchAtLogin ? "✓" : ""}</span>
-                  </button>
-                </div>
-
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">启动时自动运行内核</div>
-                    <div className="fc-tile-sub">打开 DuoVect 后自动拉起内置 Mihomo、恢复代理与静态出口校验</div>
-                  </div>
-                  <button
-                    className={`fc-switch ${overview.store.autoStartCore ? "on" : ""}`}
-                    disabled={busy}
-                    onClick={() => {
-                      const next = !overview.store.autoStartCore;
-                      if (!native) {
-                        setOverview((p) => ({ ...p, store: { ...p.store, autoStartCore: next } }));
-                        return;
-                      }
-                      void runAction(() => invoke("update_settings", { patch: { autoStartCore: next } }), next ? "已开启启动自运行内核" : "已关闭启动自运行内核");
-                    }}
-                  >
-                    <span className="fc-switch-thumb">{overview.store.autoStartCore ? "✓" : ""}</span>
-                  </button>
-                </div>
-
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">启动时静默最小化到托盘</div>
-                    <div className="fc-tile-sub">配合开机自启使用，启动后不弹出主窗口直接后台运行</div>
-                  </div>
-                  <button
-                    className={`fc-switch ${overview.store.startMinimized ? "on" : ""}`}
-                    disabled={busy}
-                    onClick={() => {
-                      const next = !overview.store.startMinimized;
-                      if (!native) {
-                        setOverview((p) => ({ ...p, store: { ...p.store, startMinimized: next } }));
-                        return;
-                      }
-                      void runAction(() => invoke("update_settings", { patch: { startMinimized: next } }), next ? "已开启启动静默到托盘" : "已关闭启动静默到托盘");
-                    }}
-                  >
-                    <span className="fc-switch-thumb">{overview.store.startMinimized ? "✓" : ""}</span>
-                  </button>
-                </div>
-
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">启动时显示桌面悬浮窗</div>
-                    <div className="fc-tile-sub">控制贴边悬浮状态窗是否随 DuoVect 启动自动显示</div>
-                  </div>
-                  <button
-                    className={`fc-switch ${overview.store.showWidgetOnStart ? "on" : ""}`}
-                    disabled={busy}
-                    onClick={() => {
-                      const next = !overview.store.showWidgetOnStart;
-                      if (!native) {
-                        setOverview((p) => ({ ...p, store: { ...p.store, showWidgetOnStart: next } }));
-                        return;
-                      }
-                      void runAction(() => invoke("update_settings", { patch: { showWidgetOnStart: next } }), next ? "已开启启动显示悬浮窗" : "已关闭启动显示悬浮窗");
-                    }}
-                  >
-                    <span className="fc-switch-thumb">{overview.store.showWidgetOnStart ? "✓" : ""}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Section 3: Network, Ports & Watchdog */}
-              <div className="fc-section-label">网络、端口与看门狗</div>
-              <div className="fc-list-group" style={{ marginBottom: 18 }}>
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">日常混合代理端口</div>
-                    <div className="fc-tile-sub">本机 HTTP / SOCKS5 监听端口（Net Cage 门卫固定在 :{overview.store.cagePort}）</div>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <input
-                      className="m3-input mono"
-                      type="number"
-                      min="1024"
-                      max="65535"
-                      style={{ width: 96, padding: "6px 10px" }}
-                      value={dailyPortInput}
-                      onChange={(e) => setDailyPortInput(e.target.value)}
-                    />
-                    <button
-                      className="fc-btn tonal sm"
-                      disabled={busy}
-                      onClick={() => {
-                        const port = Number(dailyPortInput);
-                        if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-                          showToast("请输入 1024–65535 之间的有效端口");
-                          return;
-                        }
-                        if (native) void runAction(() => invoke("update_settings", { patch: { dailyPort: port } }), `日常代理端口已更新为 ${port}`);
-                      }}
-                    >
-                      保存
-                    </button>
-                  </div>
-                </div>
-
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">出口 IP 心跳检测间隔</div>
-                    <div className="fc-tile-sub">定时验对静态出口 IP，漂移或超时即刻熔断</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    style={{ width: 120, padding: "6px 10px" }}
-                    value={overview.store.probeIntervalSecs}
-                    onChange={(e) => native && runAction(() => invoke("update_settings", { patch: { probeIntervalSecs: Number(e.target.value) } }), "心跳间隔已更新")}
-                  >
-                    <option value={10}>10 秒</option>
-                    <option value={15}>15 秒</option>
-                    <option value={30}>30 秒</option>
-                    <option value={60}>60 秒</option>
-                  </select>
-                </div>
-
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">熔断自动恢复阈值</div>
-                    <div className="fc-tile-sub">出口恢复正常后需连续验对一致才解除熔断</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    style={{ width: 120, padding: "6px 10px" }}
-                    value={overview.store.recoveryThreshold}
-                    onChange={(e) => native && runAction(() => invoke("update_settings", { patch: { recoveryThreshold: Number(e.target.value) } }), "恢复阈值已更新")}
-                  >
-                    <option value={1}>连续 1 次</option>
-                    <option value={2}>连续 2 次</option>
-                    <option value={3}>连续 3 次</option>
-                  </select>
-                </div>
-
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">断连自动刷新订阅并测速优选</div>
-                    <div className="fc-tile-sub">无法连接且轮换节点失败时，自动刷新远程订阅、并发测速并切入最低延迟节点</div>
-                  </div>
-                  <button
-                    className={`fc-switch ${overview.store.autoRefreshOnFail ? "on" : ""}`}
-                    disabled={busy}
-                    onClick={() => {
-                      const next = !overview.store.autoRefreshOnFail;
-                      if (!native) {
-                        setOverview((p) => ({ ...p, store: { ...p.store, autoRefreshOnFail: next } }));
-                        return;
-                      }
-                      void runAction(() => invoke("update_settings", { patch: { autoRefreshOnFail: next } }), next ? "已开启断连自动刷新订阅并测速优选" : "已关闭断连自动刷新订阅并测速优选");
-                    }}
-                  >
-                    <span className="fc-switch-thumb">{overview.store.autoRefreshOnFail ? "✓" : ""}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Section 3.5: Cross-Platform OTA Update */}
-              <div className="fc-section-label">软件更新（OTA）</div>
-              <div className="fc-list-group" style={{ marginBottom: 18 }}>
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">
-                      当前版本 <span className="mono">v{overview.appVersion || "4.23.0"}</span>
-                      {otaInfo?.hasUpdate && (
-                        <span className="fc-badge sm ok" style={{ marginLeft: 8 }}>新版本 v{otaInfo.latestVersion}</span>
-                      )}
-                    </div>
-                    <div className="fc-tile-sub">
-                      {otaInfo
-                        ? otaInfo.hasUpdate
-                          ? `发现新版本 v${otaInfo.latestVersion}${otaInfo.size ? `（${(otaInfo.size / 1024 / 1024).toFixed(1)} MB）` : ""} · 已支持 SHA-256 校验与原地无缝升级`
-                          : `已是最新版本（远端 v${otaInfo.latestVersion}）`
-                        : "默认从 GitHub Releases 检查更新，内核运行时自动优先走日常代理"}
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-                    <button
-                      className="fc-btn outlined sm"
-                      disabled={otaChecking || otaInstalling}
-                      onClick={async () => {
-                        if (!native) { showToast("预览模式无法检查真实更新"); return; }
-                        setOtaChecking(true);
-                        try {
-                          const res = await invoke("check_update");
-                          setOtaInfo(res);
-                          showToast(res.hasUpdate ? `发现新版本 v${res.latestVersion}` : `当前已是最新版 v${res.currentVersion}`);
-                        } catch (err) {
-                          showToast(String(err));
-                        } finally {
-                          setOtaChecking(false);
-                        }
-                      }}
-                    >
-                      {otaChecking ? "检查中..." : "检查更新"}
-                    </button>
-                    {otaInfo?.hasUpdate && otaInfo.downloadUrl && (
+                      ["general", t("settings.tabGeneral")],
+                      ["network", t("settings.tabNetwork")],
+                      ["tools", t("settings.tabTools")],
+                    ].map(([id, label]) => (
                       <button
-                        className="fc-btn filled sm"
-                        disabled={otaInstalling}
-                        onClick={async () => {
-                          if (!native) return;
-                          setOtaInstalling(true);
-                          try {
-                            const msg = await invoke("download_and_install_update", {
-                              url: otaInfo.downloadUrl,
-                              sha256: otaInfo.sha256 || "",
-                            });
-                            showToast(msg);
-                          } catch (err) {
-                            showToast(String(err));
-                          } finally {
-                            setOtaInstalling(false);
-                          }
-                        }}
+                        key={id}
+                        role="tab"
+                        aria-selected={settingsTab === id}
+                        className={`fc-settings-tab ${settingsTab === id ? "active" : ""}`}
+                        onClick={() => setSettingsTab(id)}
                       >
-                        {otaInstalling ? "下载校验中..." : "下载并升级"}
+                        {label}
                       </button>
-                    )}
+                    ))}
                   </div>
                 </div>
 
-                {otaInfo?.hasUpdate && otaInfo.notes && (
-                  <div className="fc-list-tile" style={{ alignItems: "flex-start" }}>
-                    <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5, color: "var(--m3-on-surface-variant)", lineHeight: 1.55 }}>
-                      {otaInfo.notes}
-                    </div>
-                  </div>
-                )}
+                {/* TAB 1: GENERAL (Appearance, Language & Startup) */}
+                {settingsTab === "general" && (
+                  <>
+                    <div className="fc-section-label">{t("settings.appearance")}</div>
+                    <div className="fc-list-group" style={{ marginBottom: 18 }}>
+                      <div className="fc-list-tile" style={{ flexWrap: "wrap", gap: 12 }}>
+                        <div>
+                          <div className="fc-tile-title">{t("settings.language")}</div>
+                          <div className="fc-tile-sub">{t("settings.languageSub")}</div>
+                        </div>
+                        <div className="fc-settings-seg">
+                          {[
+                            ["auto", t("settings.langAuto")],
+                            ["zh", "简体中文"],
+                            ["en", "English"],
+                          ].map(([id, label]) => (
+                            <button key={id} className={langMode === id ? "active" : ""} onClick={() => changeLangMode(id)}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-                <div className="fc-list-tile">
-                  <div>
-                    <div className="fc-tile-title">启动时自动检查更新</div>
-                    <div className="fc-tile-sub">仅提示有新版本，绝不强制自动重启打断 AI 任务</div>
-                  </div>
-                  <button
-                    className={`fc-switch ${overview.store.autoCheckUpdate !== false ? "on" : ""}`}
-                    disabled={busy}
-                    onClick={() => {
-                      const next = overview.store.autoCheckUpdate === false;
-                      if (!native) return;
-                      void runAction(
-                        () => invoke("update_settings", { patch: { autoCheckUpdate: next } }),
-                        next ? "已开启启动自动检查更新" : "已关闭启动自动检查更新"
-                      );
-                    }}
-                  >
-                    <span className="fc-switch-thumb">{overview.store.autoCheckUpdate !== false ? "✓" : ""}</span>
-                  </button>
-                </div>
+                      <div className="fc-list-tile" style={{ flexWrap: "wrap", gap: 12 }}>
+                        <div>
+                          <div className="fc-tile-title">{t("settings.themeMode")}</div>
+                        </div>
+                        <div className="fc-settings-seg">
+                          {[
+                            ["auto", t("settings.themeAuto"), IconDeviceDesktop],
+                            ["light", t("settings.themeLight"), IconSun],
+                            ["dark", t("settings.themeDark"), IconMoon],
+                          ].map(([id, label, Icon]) => (
+                            <button key={id} className={themeMode === id ? "active" : ""} onClick={() => changeThemeMode(id)}>
+                              <Icon size={14} stroke={2} />
+                              <span>{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-                <div className="fc-list-tile" style={{ flexWrap: "wrap", gap: 10 }}>
-                  <div style={{ flex: "1 1 220px" }}>
-                    <div className="fc-tile-title">自定义更新源（可选）</div>
-                    <div className="fc-tile-sub">填写自建或镜像站 latest.json 地址，留空则默认使用 GitHub Releases</div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flex: "1 1 260px", maxWidth: 420 }}>
-                    <input
-                      className="m3-input mono"
-                      style={{ flex: 1, fontSize: 12, padding: "6px 10px" }}
-                      placeholder="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/latest.json"
-                      value={otaUrlInput}
-                      onChange={(e) => setOtaUrlInput(e.target.value)}
-                    />
-                    <button
-                      className="fc-btn tonal sm"
-                      disabled={busy}
-                      onClick={() => native && runAction(() => invoke("update_settings", { patch: { updateManifestUrl: otaUrlInput.trim() } }), "更新源地址已保存")}
-                    >
-                      保存
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 4: Rules, Core & Diagnostics (merged from former Tools page) */}
-              <div className="fc-section-label">规则、内核与诊断工具</div>
-              <div className="fc-list-group" style={{ marginBottom: 24 }}>
-                <button className="fc-list-tile clickable" onClick={() => setActiveSheet("rules")}>
-                  <div className="fc-tile-left">
-                    <div className="fc-tile-icon"><IconWorld size={20} stroke={1.8} /></div>
-                    <div>
-                      <div className="fc-tile-title">国内直连与规则 (MRS)</div>
-                      <div className="fc-tile-sub">
-                        {overview.core.geodataReady ? "MRS 规则集已就绪（geosite-cn + geoip-cn + 向日葵直连）" : "点击下载完整 Geodata MRS 规则集"}
+                      <div className="fc-list-tile" style={{ flexWrap: "wrap", gap: 12 }}>
+                        <div>
+                          <div className="fc-tile-title">{t("settings.accent")}</div>
+                          <div className="fc-tile-sub">{t("settings.accentSub")}</div>
+                        </div>
+                        <div className="fc-swatches">
+                          {SEED_OPTIONS.map((item) => {
+                            const active = seed === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                className={`fc-swatch ${active ? "active" : ""}`}
+                                style={{ backgroundColor: item.color, width: 32, height: 32 }}
+                                title={item.label}
+                                onClick={() => changeSeed(item.id)}
+                              >
+                                {active && <IconCheck size={15} stroke={2.4} />}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <IconChevronRight size={17} stroke={1.85} style={{ color: "var(--m3-outline)" }} />
-                </button>
 
-                <button className="fc-list-tile clickable" onClick={() => setActiveSheet("core")}>
-                  <div className="fc-tile-left">
-                    <div className="fc-tile-icon"><IconCpu size={20} stroke={1.8} /></div>
-                    <div>
-                      <div className="fc-tile-title">内置 Mihomo 内核管理</div>
-                      <div className="fc-tile-sub">{overview.core.binarySource} · {overview.core.running ? "运行中" : "已停止"}</div>
-                    </div>
-                  </div>
-                  <IconChevronRight size={17} stroke={1.85} style={{ color: "var(--m3-outline)" }} />
-                </button>
+                    {!isAndroid && (
+                      <>
+                        <div className="fc-section-label">{t("settings.startup")}</div>
+                        <div className="fc-list-group" style={{ marginBottom: 24 }}>
+                          <div className="fc-list-tile">
+                            <div>
+                              <div className="fc-tile-title">{t("settings.launchAtLogin")}</div>
+                              <div className="fc-tile-sub">{t("settings.launchAtLoginSub")}</div>
+                            </div>
+                            <button
+                              className={`fc-switch ${overview.launchAtLogin ? "on" : ""}`}
+                              disabled={busy}
+                              onClick={() => {
+                                const next = !overview.launchAtLogin;
+                                if (!native) {
+                                  setOverview((p) => ({ ...p, launchAtLogin: next }));
+                                  return;
+                                }
+                                void runAction(() => invoke("set_launch_at_login", { enabled: next }), t("settings.launchAtLogin"));
+                              }}
+                            >
+                              <span className="fc-switch-thumb">{overview.launchAtLogin ? "✓" : ""}</span>
+                            </button>
+                          </div>
 
-                <button className="fc-list-tile clickable" onClick={() => setActiveSheet("checkup")}>
-                  <div className="fc-tile-left">
-                    <div className="fc-tile-icon" style={{ color: "var(--m3-ok)" }}><IconShieldCheck size={20} stroke={1.8} /></div>
-                    <div>
-                      <div className="fc-tile-title">防泄露与 Claude 体检</div>
-                      <div className="fc-tile-sub">一键用隔离纯净浏览器复测 ip.net.coffee/claude，或演练熔断</div>
-                    </div>
-                  </div>
-                  <IconChevronRight size={17} stroke={1.85} style={{ color: "var(--m3-outline)" }} />
-                </button>
+                          <div className="fc-list-tile">
+                            <div>
+                              <div className="fc-tile-title">{t("settings.autoStartCore")}</div>
+                              <div className="fc-tile-sub">{t("settings.autoStartCoreSub")}</div>
+                            </div>
+                            <button
+                              className={`fc-switch ${overview.store.autoStartCore ? "on" : ""}`}
+                              disabled={busy}
+                              onClick={() => {
+                                const next = !overview.store.autoStartCore;
+                                if (!native) {
+                                  setOverview((p) => ({ ...p, store: { ...p.store, autoStartCore: next } }));
+                                  return;
+                                }
+                                void runAction(() => invoke("update_settings", { patch: { autoStartCore: next } }), t("settings.autoStartCore"));
+                              }}
+                            >
+                              <span className="fc-switch-thumb">{overview.store.autoStartCore ? "✓" : ""}</span>
+                            </button>
+                          </div>
 
-                <button className="fc-list-tile clickable" onClick={() => setActiveSheet("firewall")}>
-                  <div className="fc-tile-left">
-                    <div className="fc-tile-icon"><IconLock size={20} stroke={1.8} /></div>
-                    <div>
-                      <div className="fc-tile-title">防火墙规则审计（仅自定义程序）</div>
-                      <div className="fc-tile-sub">当前共 {fwCount} 条 HopWay-NetCage-* 规则，支持核验与一键清空</div>
+                          <div className="fc-list-tile">
+                            <div>
+                              <div className="fc-tile-title">{t("settings.startMinimized")}</div>
+                              <div className="fc-tile-sub">{t("settings.startMinimizedSub")}</div>
+                            </div>
+                            <button
+                              className={`fc-switch ${overview.store.startMinimized ? "on" : ""}`}
+                              disabled={busy}
+                              onClick={() => {
+                                const next = !overview.store.startMinimized;
+                                if (!native) {
+                                  setOverview((p) => ({ ...p, store: { ...p.store, startMinimized: next } }));
+                                  return;
+                                }
+                                void runAction(() => invoke("update_settings", { patch: { startMinimized: next } }), t("settings.startMinimized"));
+                              }}
+                            >
+                              <span className="fc-switch-thumb">{overview.store.startMinimized ? "✓" : ""}</span>
+                            </button>
+                          </div>
+
+                          <div className="fc-list-tile">
+                            <div>
+                              <div className="fc-tile-title">{t("settings.showWidget")}</div>
+                              <div className="fc-tile-sub">{t("settings.showWidgetSub")}</div>
+                            </div>
+                            <button
+                              className={`fc-switch ${overview.store.showWidgetOnStart ? "on" : ""}`}
+                              disabled={busy}
+                              onClick={() => {
+                                const next = !overview.store.showWidgetOnStart;
+                                if (!native) {
+                                  setOverview((p) => ({ ...p, store: { ...p.store, showWidgetOnStart: next } }));
+                                  return;
+                                }
+                                void runAction(() => invoke("update_settings", { patch: { showWidgetOnStart: next } }), t("settings.showWidget"));
+                              }}
+                            >
+                              <span className="fc-switch-thumb">{overview.store.showWidgetOnStart ? "✓" : ""}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+
+                {/* TAB 2: NETWORK & FAILOVER */}
+                {settingsTab === "network" && (
+                  <>
+                    <div className="fc-section-label">{t("settings.network")}</div>
+                    <div className="fc-list-group" style={{ marginBottom: 24 }}>
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">{t("settings.dailyPort")}</div>
+                          <div className="fc-tile-sub">{t("settings.dailyPortSub", { port: overview.store.cagePort })}</div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <input
+                            className="m3-input mono"
+                            type="number"
+                            min="1024"
+                            max="65535"
+                            style={{ width: 92, padding: "6px 10px" }}
+                            value={dailyPortInput}
+                            onChange={(e) => setDailyPortInput(e.target.value)}
+                          />
+                          <button
+                            className="fc-btn tonal sm"
+                            disabled={busy}
+                            onClick={() => {
+                              const port = Number(dailyPortInput);
+                              if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+                                showToast("1024–65535");
+                                return;
+                              }
+                              if (native) void runAction(() => invoke("update_settings", { patch: { dailyPort: port } }), `${port}`);
+                            }}
+                          >
+                            {t("common.save")}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">{t("settings.probeInterval")}</div>
+                          <div className="fc-tile-sub">{t("settings.probeIntervalSub")}</div>
+                        </div>
+                        <select
+                          className="m3-select"
+                          style={{ width: 130, padding: "6px 10px" }}
+                          value={overview.store.probeIntervalSecs}
+                          onChange={(e) => native && runAction(() => invoke("update_settings", { patch: { probeIntervalSecs: Number(e.target.value) } }), t("settings.probeInterval"))}
+                        >
+                          {[10, 15, 30, 60].map((n) => (
+                            <option key={n} value={n}>{t("settings.secUnit", { n })}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">{t("settings.recoveryThreshold")}</div>
+                          <div className="fc-tile-sub">{t("settings.recoveryThresholdSub")}</div>
+                        </div>
+                        <select
+                          className="m3-select"
+                          style={{ width: 130, padding: "6px 10px" }}
+                          value={overview.store.recoveryThreshold}
+                          onChange={(e) => native && runAction(() => invoke("update_settings", { patch: { recoveryThreshold: Number(e.target.value) } }), t("settings.recoveryThreshold"))}
+                        >
+                          {[1, 2, 3].map((n) => (
+                            <option key={n} value={n}>{t("settings.hitsUnit", { n })}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">{t("settings.autoRefresh")}</div>
+                          <div className="fc-tile-sub">{t("settings.autoRefreshSub")}</div>
+                        </div>
+                        <button
+                          className={`fc-switch ${overview.store.autoRefreshOnFail ? "on" : ""}`}
+                          disabled={busy}
+                          onClick={() => {
+                            const next = !overview.store.autoRefreshOnFail;
+                            if (!native) {
+                              setOverview((p) => ({ ...p, store: { ...p.store, autoRefreshOnFail: next } }));
+                              return;
+                            }
+                            void runAction(() => invoke("update_settings", { patch: { autoRefreshOnFail: next } }), t("settings.autoRefresh"));
+                          }}
+                        >
+                          <span className="fc-switch-thumb">{overview.store.autoRefreshOnFail ? "✓" : ""}</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <IconChevronRight size={17} stroke={1.85} style={{ color: "var(--m3-outline)" }} />
-                </button>
-              </div>
-            </>
-          )}
+                  </>
+                )}
+
+                {/* TAB 3: TOOLS & UPDATES */}
+                {settingsTab === "tools" && (
+                  <>
+                    <div className="fc-section-label">{t("settings.otaSection")}</div>
+                    <div className="fc-list-group" style={{ marginBottom: 18 }}>
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">
+                            {t("settings.currentVersion")} <span className="mono">v{overview.appVersion || "4.25.0"}</span>
+                            {otaInfo?.hasUpdate && (
+                              <span className="fc-badge sm ok" style={{ marginLeft: 8 }}>{t("settings.newVersion", { v: otaInfo.latestVersion })}</span>
+                            )}
+                          </div>
+                          <div className="fc-tile-sub">
+                            {otaInfo
+                              ? otaInfo.hasUpdate
+                                ? `v${otaInfo.latestVersion}${otaInfo.size ? ` (${(otaInfo.size / 1024 / 1024).toFixed(1)} MB)` : ""} · SHA-256`
+                                : t("settings.upToDate", { v: otaInfo.latestVersion })
+                              : t("settings.otaDefaultSub")}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                          <button
+                            className="fc-btn outlined sm"
+                            disabled={otaChecking || otaInstalling}
+                            onClick={async () => {
+                              if (!native) { showToast("Preview mode"); return; }
+                              setOtaChecking(true);
+                              try {
+                                const res = await invoke("check_update");
+                                setOtaInfo(res);
+                                showToast(res.hasUpdate ? t("settings.newVersion", { v: res.latestVersion }) : t("settings.upToDate", { v: res.currentVersion }));
+                              } catch (err) {
+                                showToast(String(err));
+                              } finally {
+                                setOtaChecking(false);
+                              }
+                            }}
+                          >
+                            {otaChecking ? t("settings.checking") : t("settings.checkUpdate")}
+                          </button>
+                          {otaInfo?.hasUpdate && otaInfo.downloadUrl && (
+                            <button
+                              className="fc-btn filled sm"
+                              disabled={otaInstalling}
+                              onClick={async () => {
+                                if (!native) return;
+                                setOtaInstalling(true);
+                                try {
+                                  const msg = await invoke("download_and_install_update", {
+                                    url: otaInfo.downloadUrl,
+                                    sha256: otaInfo.sha256 || "",
+                                  });
+                                  showToast(msg);
+                                } catch (err) {
+                                  showToast(String(err));
+                                } finally {
+                                  setOtaInstalling(false);
+                                }
+                              }}
+                            >
+                              {otaInstalling ? t("settings.downloading") : t("settings.downloadUpgrade")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {otaInfo?.hasUpdate && otaInfo.notes && (
+                        <div className="fc-list-tile" style={{ alignItems: "flex-start" }}>
+                          <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5, color: "var(--m3-on-surface-variant)", lineHeight: 1.55 }}>
+                            {otaInfo.notes}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">{t("settings.autoCheckOta")}</div>
+                          <div className="fc-tile-sub">{t("settings.autoCheckOtaSub")}</div>
+                        </div>
+                        <button
+                          className={`fc-switch ${overview.store.autoCheckUpdate !== false ? "on" : ""}`}
+                          disabled={busy}
+                          onClick={() => {
+                            const next = overview.store.autoCheckUpdate === false;
+                            if (!native) return;
+                            void runAction(() => invoke("update_settings", { patch: { autoCheckUpdate: next } }), t("settings.autoCheckOta"));
+                          }}
+                        >
+                          <span className="fc-switch-thumb">{overview.store.autoCheckUpdate !== false ? "✓" : ""}</span>
+                        </button>
+                      </div>
+
+                      <details className="fc-advanced-details">
+                        <summary>
+                          <span>{t("settings.customManifest")}</span>
+                          <IconChevronRight size={15} />
+                        </summary>
+                        <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <input
+                            className="m3-input mono"
+                            style={{ flex: "1 1 260px", fontSize: 12, padding: "6px 10px" }}
+                            placeholder="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/latest.json"
+                            value={otaUrlInput}
+                            onChange={(e) => setOtaUrlInput(e.target.value)}
+                          />
+                          <button
+                            className="fc-btn tonal sm"
+                            disabled={busy}
+                            onClick={() => native && runAction(() => invoke("update_settings", { patch: { updateManifestUrl: otaUrlInput.trim() } }), t("common.save"))}
+                          >
+                            {t("common.save")}
+                          </button>
+                        </div>
+                        <div className="fc-tile-sub" style={{ marginTop: 6 }}>{t("settings.customManifestSub")}</div>
+                      </details>
+                    </div>
+
+                    <div className="fc-section-label">{t("settings.toolsSection")}</div>
+                    <div className="fc-tools-grid">
+                      <button className="fc-tool-card" onClick={() => setActiveSheet("rules")}>
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconWorld size={19} stroke={1.8} /></div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolRules")}</div>
+                            <div className="fc-tile-sub">{overview.core.geodataReady ? t("settings.toolRulesOk") : t("settings.toolRulesMissing")}</div>
+                          </div>
+                        </div>
+                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
+                      </button>
+
+                      <button className="fc-tool-card" onClick={() => setActiveSheet("core")}>
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconCpu size={19} stroke={1.8} /></div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolCore")}</div>
+                            <div className="fc-tile-sub">{overview.core.running ? t("dash.running") : t("gate.stopped")}</div>
+                          </div>
+                        </div>
+                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
+                      </button>
+
+                      <button className="fc-tool-card" onClick={() => setActiveSheet("checkup")}>
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon" style={{ color: "var(--m3-ok)" }}><IconShieldCheck size={19} stroke={1.8} /></div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolCheckup")}</div>
+                            <div className="fc-tile-sub">{t("settings.toolCheckupSub")}</div>
+                          </div>
+                        </div>
+                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
+                      </button>
+
+                      <button className="fc-tool-card" onClick={() => setActiveSheet("firewall")}>
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconLock size={19} stroke={1.8} /></div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolFirewall")}</div>
+                            <div className="fc-tile-sub">{t("settings.toolFirewallSub", { count: fwCount })}</div>
+                          </div>
+                        </div>
+                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          })()}
         </main>
 
         {/* ==================== FLCLASH RIGHT SLIDE-OVER M3 SIDE SHEETS ==================== */}

@@ -21,4 +21,4 @@ BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
 echo ""
 echo "Build complete:"
 ls -lh "$BUNDLE_DIR"/dmg/*.dmg
-ls -ld "$BUNDLE_DIR/macos/HopWay.app"
+ls -ld "$BUNDLE_DIR"/macos/*.app

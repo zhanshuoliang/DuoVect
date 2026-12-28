@@ -73,7 +73,8 @@ jobs:
           mkdir -p release-mac
           BUNDLE_DIR="app/src-tauri/target/aarch64-apple-darwin/release/bundle"
           cp "$BUNDLE_DIR"/dmg/*.dmg release-mac/HopWay-macOS-arm64.dmg
-          tar -czf release-mac/HopWay-macOS-arm64.app.tar.gz -C "$BUNDLE_DIR/macos" HopWay.app
+          APP_NAME=$(basename "$BUNDLE_DIR"/macos/*.app)
+          tar -czf release-mac/HopWay-macOS-arm64.app.tar.gz -C "$BUNDLE_DIR/macos" "$APP_NAME"
       - uses: actions/upload-artifact@v4
         with:
           name: hopway-macos

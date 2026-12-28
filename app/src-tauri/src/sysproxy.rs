@@ -362,7 +362,7 @@ pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
             .create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
             .map_err(|_| "无法访问 Windows 开机自启注册表项")?;
         if enabled {
-            let exe = std::env::current_exe().map_err(|_| "无法获取 HopWay 程序路径")?;
+            let exe = std::env::current_exe().map_err(|_| "无法获取 DuoVect 程序路径")?;
             let value = format!("\"{}\"", exe.to_string_lossy());
             key.set_value("HopWay", &value).map_err(|_| "写入 Windows 开机自启失败")?;
         } else {
@@ -378,7 +378,7 @@ pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
         let plist_path = agents_dir.join("com.kuaige.hopway.plist");
         if enabled {
             std::fs::create_dir_all(&agents_dir).map_err(|_| "无法创建 LaunchAgents 目录")?;
-            let exe = std::env::current_exe().map_err(|_| "无法获取 HopWay 程序路径")?;
+            let exe = std::env::current_exe().map_err(|_| "无法获取 DuoVect 程序路径")?;
             let exe_xml = exe
                 .to_string_lossy()
                 .replace('&', "&amp;")

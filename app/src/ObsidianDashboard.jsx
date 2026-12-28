@@ -101,6 +101,7 @@ export function ObsidianDashboard({
   waveform,
   claudeLaunched,
   Flag,
+  t = (k) => k,
   onSelectRelay,
   onDailyMode,
   onToggleTun,
@@ -202,16 +203,16 @@ export function ObsidianDashboard({
     <div className={`hw-open-dash ${!overview.core.running ? "stopped" : isTripped ? "tripped" : ""}`}>
       {/* Minimal Borderless Top Strip (Zero duplicate IP) */}
       <div className="hw-open-topbar">
-        <button className="hw-route-inline" onClick={() => onNavigate("logs")} title="点击查看实时运行日志">
+        <button className="hw-route-inline" onClick={() => onNavigate("logs")} title={t("logs.title")}>
           <span className={`hw-dot ${!overview.core.running ? "" : isTripped ? "err" : isOpen ? "ok" : "amber"}`} />
-          <span>{!overview.core.running ? "护航已停止" : isTripped ? "出口已熔断" : isVerifying ? "校验链路中" : "双跳已锁死"}</span>
+          <span>{!overview.core.running ? t("dash.routeStopped") : isTripped ? t("dash.routeTripped") : isVerifying ? t("dash.routeVerifying") : t("dash.routeLocked")}</span>
           <span className="hw-sep-arrow">·</span>
           <span className="hw-hop1-txt">
-            <Flag code={activeRelayNode?.region} /> {relayCode} 中转
+            <Flag code={activeRelayNode?.region} /> {relayCode} {t("dash.relay")}
           </span>
           <span className="hw-sep-arrow">→</span>
           <span className={isTripped ? "hw-err-txt" : "hw-hop2-txt"}>
-            {isTripped ? "BLOCKED" : `${h2.label} 静态`}
+            {isTripped ? "BLOCKED" : `${h2.label} ${t("dash.static")}`}
           </span>
         </button>
 
@@ -221,7 +222,6 @@ export function ObsidianDashboard({
               className={`hw-ghost-pill ${overview.store.tunEnabled && overview.isElevated ? "active" : ""}`}
               onClick={onToggleTun}
               disabled={busy}
-              title="开启/关闭 TUN 虚拟网卡接管"
             >
               <span className={`hw-dot ${overview.store.tunEnabled && overview.isElevated ? "ok" : ""}`} />
               <span>TUN</span>
@@ -233,23 +233,22 @@ export function ObsidianDashboard({
               disabled={busy}
             >
               <span className={`hw-dot ${overview.core.running ? "ok" : ""}`} />
-              <span>{overview.store.androidVpnMode === "ai_only" ? "AI 专属" : "全局分流"}</span>
+              <span>{overview.store.androidVpnMode === "ai_only" ? t("dash.aiOnly") : t("dash.globalSplit")}</span>
             </button>
           )}
 
-          <button className="hw-ghost-pill" onClick={onRefreshSubs} disabled={busy} title="刷新订阅并复检出口">
+          <button className="hw-ghost-pill" onClick={onRefreshSubs} disabled={busy}>
             <IconRefresh size={13} stroke={2} className={busy ? "spin" : ""} />
-            <span>同步</span>
+            <span>{t("dash.sync")}</span>
           </button>
 
           <button
             className={`hw-ghost-pill ${isTripped ? "err" : ""}`}
             onClick={isTripped ? onProbeNow : onDrillTrip}
             disabled={busy || !overview.core.running}
-            title={isTripped ? "重新校验出口并恢复放行" : "演练 Fail-Closed 熔断保护"}
           >
             <IconBolt size={13} stroke={2} />
-            <span>{isTripped ? "恢复放行" : "演练熔断"}</span>
+            <span>{isTripped ? t("dash.recover") : t("dash.drillTrip")}</span>
           </button>
         </div>
       </div>
@@ -259,10 +258,10 @@ export function ObsidianDashboard({
         <div className="hw-inline-banner warn">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
             <IconAlertTriangleFilled size={15} />
-            <span>TUN 已启用但尚未以管理员运行，Codex / Antigravity 需提权接管。</span>
+            <span>{t("dash.tunWarn")}</span>
           </span>
           <button className="hw-ghost-pill active" disabled={busy} onClick={onRelaunchAdmin}>
-            立即提权
+            {t("dash.elevateNow")}
           </button>
         </div>
       )}
@@ -271,12 +270,12 @@ export function ObsidianDashboard({
         <div className="hw-inline-banner warn">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
             <IconAlertTriangleFilled size={15} />
-            <span>尚未配置完整双跳链路，可一键导入便携种子或 Clash Verge 配置。</span>
+            <span>{t("dash.unconfiguredWarn")}</span>
           </span>
           <div style={{ display: "flex", gap: 6 }}>
-            <button className="hw-ghost-pill" disabled={busy} onClick={onImportSeedClick}>导入种子</button>
+            <button className="hw-ghost-pill" disabled={busy} onClick={onImportSeedClick}>{t("dash.importSeed")}</button>
             {overview.vergeImportAvailable && (
-              <button className="hw-ghost-pill active" disabled={busy} onClick={onImportVerge}>从 Clash Verge 导入</button>
+              <button className="hw-ghost-pill active" disabled={busy} onClick={onImportVerge}>{t("dash.importVerge")}</button>
             )}
           </div>
         </div>
@@ -364,15 +363,15 @@ export function ObsidianDashboard({
           <div className="hw-ip-naked">
             <div className="hw-ip-meta">
               <Flag code={exitFlagCode} />
-              <span>{overview.store.activeExitName || "未配置静态出口"}</span>
+              <span>{overview.store.activeExitName || t("dash.noExit")}</span>
               <span className={`hw-lock-chip ${!overview.core.running ? "stopped" : isTripped ? "err" : isOpen ? "ok" : "amber"}`}>
                 {!overview.core.running
-                  ? "已停止护航"
+                  ? t("gate.stopped")
                   : isTripped
-                    ? "已熔断"
+                    ? t("gate.tripped")
                     : isVerifying
-                      ? "校验中..."
-                      : "出口已锁定"}
+                      ? t("gate.verifying")
+                      : t("gate.open")}
               </span>
             </div>
             <div className={`hw-ip-val mono ${isTripped ? "err" : ""}`}>
@@ -381,13 +380,13 @@ export function ObsidianDashboard({
             <div className="hw-ip-sub mono">
               {activeDelay > 0 && (
                 <>
-                  <span className="hw-kpi-item">延迟 <strong className="ok">{activeDelay} ms</strong></span>
+                  <span className="hw-kpi-item">{t("dash.latency")} <strong className="ok">{activeDelay} ms</strong></span>
                   <span className="hw-kpi-div" />
                 </>
               )}
-              <span className="hw-kpi-item">活跃 <strong>{activeConns} 条</strong></span>
+              <span className="hw-kpi-item">{t("dash.activeConns")} <strong>{activeConns}{t("dash.connsUnit") ? ` ${t("dash.connsUnit")}` : ""}</strong></span>
               <span className="hw-kpi-div" />
-              <span className="hw-kpi-item">本次 <strong>{fmtBytesCompact(traffic.totalBytes)}</strong></span>
+              <span className="hw-kpi-item">{t("dash.sessionTraffic")} <strong>{fmtBytesCompact(traffic.totalBytes)}</strong></span>
             </div>
           </div>
 
@@ -416,14 +415,14 @@ export function ObsidianDashboard({
         {/* Bottom-Center Power Capsule on Open Canvas */}
         <div className="hw-hud-bottom">
           <div className="hw-legend-naked">
-            <span><span className="hw-dot amber" /> Hop 1 机场跃迁</span>
-            <span><span className={`hw-dot ${isTripped ? "err" : "ok"}`} /> Hop 2 静态锁死</span>
+            <span><span className="hw-dot amber" /> {t("dash.legendH1")}</span>
+            <span><span className={`hw-dot ${isTripped ? "err" : "ok"}`} /> {t("dash.legendH2")}</span>
           </div>
 
           {overview.core.running ? (
             <div className={`hw-power-capsule ${isTripped ? "tripped" : ""}`}>
               <span className={`hw-dot ${isTripped ? "err" : isOpen ? "ok" : "amber"}`} />
-              <span>{isTripped ? "出口已熔断" : isVerifying ? "校验出口中" : "双跳护航中"}</span>
+              <span>{isTripped ? t("dash.exitTripped") : isVerifying ? t("dash.verifyingExit") : t("dash.guarding")}</span>
               <span className="mono hw-cap-timer">{fmtUptime(uptimeSecs)}</span>
               <span className="hw-cap-sep" />
               <button
@@ -431,16 +430,16 @@ export function ObsidianDashboard({
                 disabled={busy}
                 onClick={isTripped ? onProbeNow : onToggleCore}
               >
-                {isTripped ? "立即复检" : "断开"}
+                {isTripped ? t("dash.reprobe") : t("dash.disconnect")}
               </button>
             </div>
           ) : (
             <button className="hw-power-capsule stopped" disabled={busy} onClick={onToggleCore}>
-              <span>{isAndroid ? "启动 VPN 双跳护航" : "启动双跳护航"}</span>
+              <span>{isAndroid ? t("dash.startVpnGuard") : t("dash.startGuard")}</span>
             </button>
           )}
 
-          <div className="hw-legend-naked mono">0 泄露 · WebRTC 防护</div>
+          <div className="hw-legend-naked mono">{t("dash.zeroLeak")}</div>
         </div>
       </section>
 
@@ -449,9 +448,9 @@ export function ObsidianDashboard({
         {/* Col 1: AI Cage Flat Launchpad */}
         <div className="hw-console-col">
           <div className="hw-col-head">
-            <span>AI CAGE 快捷发射</span>
+            <span>{t("dash.aiQuick")}</span>
             <button className="hw-col-link" onClick={() => onNavigate("ai-cage")}>
-              全部 <IconChevronRight size={12} />
+              {t("dash.all")} <IconChevronRight size={12} />
             </button>
           </div>
 
@@ -469,7 +468,7 @@ export function ObsidianDashboard({
                   </span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">{app.label}</div>
-                    <div className="hw-ai-flat-sub">{!app.installed ? "未安装" : isOpen ? "安全打开" : "已阻断"}</div>
+                    <div className="hw-ai-flat-sub">{!app.installed ? t("dash.notInstalled") : isOpen ? t("dash.safeOpen") : t("dash.blocked")}</div>
                   </div>
                 </button>
               ))
@@ -483,7 +482,7 @@ export function ObsidianDashboard({
                   <span className="hw-ai-badge primary"><IconSparkles size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Claude</div>
-                    <div className="hw-ai-flat-sub">{!isOpen ? "已阻断" : claudeLaunched ? "运行中" : "Tokyo TZ"}</div>
+                    <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : claudeLaunched ? t("dash.running") : "Tokyo TZ"}</div>
                   </div>
                 </button>
 
@@ -495,7 +494,7 @@ export function ObsidianDashboard({
                   <span className="hw-ai-badge"><IconTriangle size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Antigravity</div>
-                    <div className="hw-ai-flat-sub">{!isOpen ? "已阻断" : "TUN 接管"}</div>
+                    <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : t("dash.tunTakeover")}</div>
                   </div>
                 </button>
 
@@ -507,7 +506,7 @@ export function ObsidianDashboard({
                   <span className="hw-ai-badge"><IconCode size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Codex</div>
-                    <div className="hw-ai-flat-sub">{!isOpen ? "已阻断" : "出口锁定"}</div>
+                    <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : t("dash.exitLocked")}</div>
                   </div>
                 </button>
 
@@ -518,7 +517,7 @@ export function ObsidianDashboard({
                 >
                   <span className="hw-ai-badge"><IconShieldCheck size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
-                    <div className="hw-ai-flat-name">纯净复测</div>
+                    <div className="hw-ai-flat-name">{t("dash.cleanCheck")}</div>
                     <div className="hw-ai-flat-sub">ip.net.coffee</div>
                   </div>
                 </button>
@@ -530,9 +529,9 @@ export function ObsidianDashboard({
         {/* Col 2: Two-Hop Flat Rows */}
         <div className="hw-console-col">
           <div className="hw-col-head">
-            <span>双跳链路</span>
+            <span>{t("dash.twoHop")}</span>
             <button className="hw-col-link" onClick={() => onNavigate("proxies", "relay")}>
-              节点池 <IconChevronRight size={12} />
+              {t("dash.nodePool")} <IconChevronRight size={12} />
             </button>
           </div>
 
@@ -546,7 +545,7 @@ export function ObsidianDashboard({
                 onChange={(e) => onSelectRelay(e.target.value)}
                 disabled={overview.store.relayNodes.length === 0}
               >
-                {overview.store.relayNodes.length === 0 && <option value="">请先添加中转订阅</option>}
+                {overview.store.relayNodes.length === 0 && <option value="">{t("dash.addRelaySub")}</option>}
                 {overview.store.relayNodes.map((r) => (
                   <option key={r.name} value={r.name}>
                     {r.name}{delays[r.name] > 0 ? ` (${delays[r.name]} ms)` : ""}
@@ -561,7 +560,7 @@ export function ObsidianDashboard({
             <button className="hw-hop-flat-row clickable" onClick={() => onNavigate("proxies", "exit")}>
               <span className="hw-hop-tag h2">H2</span>
               <span className="hw-hop-exit-name">
-                <Flag code={exitFlagCode} /> {overview.store.activeExitName || "去配置静态出口"}
+                <Flag code={exitFlagCode} /> {overview.store.activeExitName || t("dash.configExit")}
               </span>
               <span className="mono hw-hop2-txt" style={{ fontSize: 11.5, flexShrink: 0 }}>
                 {isTripped ? "BLOCKED" : pinnedDisplay}
@@ -573,17 +572,17 @@ export function ObsidianDashboard({
         {/* Col 3: Mode Tabs + Slim Quota Line */}
         <div className="hw-console-col">
           <div className="hw-col-head">
-            <span>{quotaInfo ? "分流与余量" : "分流与节点"}</span>
+            <span>{quotaInfo ? t("dash.modeAndQuota") : t("dash.modeAndNodes")}</span>
             <button className="hw-col-link" onClick={() => onNavigate("profiles")}>
-              管理 <IconChevronRight size={12} />
+              {t("dash.manage")} <IconChevronRight size={12} />
             </button>
           </div>
 
           {isAndroid ? (
             <div className="hw-mode-flat">
               {[
-                ["ai_only", "AI 专属护航"],
-                ["global", "全局分流"],
+                ["ai_only", t("dash.modeAiOnly")],
+                ["global", t("dash.globalSplit")],
               ].map(([m, label]) => {
                 const active = (overview.store.androidVpnMode || "ai_only") === m;
                 return (
@@ -601,9 +600,9 @@ export function ObsidianDashboard({
           ) : (
             <div className="hw-mode-flat">
               {[
-                ["rule", "智能分流"],
-                ["global", "全局静态"],
-                ["direct", "直连"],
+                ["rule", t("dash.modeRule")],
+                ["global", t("dash.modeGlobal")],
+                ["direct", t("dash.modeDirect")],
               ].map(([m, label]) => (
                 <button
                   key={m}
@@ -627,14 +626,14 @@ export function ObsidianDashboard({
                   <div className="hw-bar-fill" style={{ width: `${quotaInfo.pct}%` }} />
                 </div>
                 <div className="hw-quota-foot">
-                  <span>到期 {quotaInfo.expire}</span>
-                  <span>{overview.store.relayNodes.length} 个中转节点</span>
+                  <span>{t("dash.expire")} {quotaInfo.expire}</span>
+                  <span>{t("dash.loadedNodes", { count: overview.store.relayNodes.length })}</span>
                 </div>
               </>
             ) : (
               <div className="hw-quota-foot" style={{ paddingTop: 4 }}>
-                <span>已加载 {overview.store.relayNodes.length} 个中转节点</span>
-                <button className="hw-col-link" onClick={onRefreshSubs}>立即同步</button>
+                <span>{t("dash.loadedNodes", { count: overview.store.relayNodes.length })}</span>
+                <button className="hw-col-link" onClick={onRefreshSubs}>{t("dash.syncNow")}</button>
               </div>
             )}
           </div>
