@@ -370,56 +370,92 @@ pub fn apply_downloaded_update(downloaded_path: &Path) -> Result<bool, String> {
     {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+
         let current_exe = std::env::current_exe().map_err(|_| "无法获取当前可执行文件路径")?;
         let pid = std::process::id();
         let script_path = std::env::temp_dir().join("hopway-ota-apply.ps1");
+        let log_path = std::env::temp_dir().join("hopway-ota.log");
         let cur_s = current_exe.to_string_lossy().replace('\'', "''");
         let new_s = downloaded_path.to_string_lossy().replace('\'', "''");
         let bak_s = format!("{cur_s}.old");
+        let log_s = log_path.to_string_lossy().replace('\'', "''");
         let script = format!(
-            r#"$ErrorActionPreference = 'SilentlyContinue'
+            "\u{FEFF}$ErrorActionPreference = 'Continue'
+$log = '{log_s}'
+function Log($m) {{ Add-Content -Path $log -Value (\"[$(Get-Date -Format 'HH:mm:ss')] $m\") -ErrorAction SilentlyContinue }}
+Log \"OTA helper started for PID {pid}\"
 $pidToWait = {pid}
-for ($i = 0; $i -lt 60; $i++) {{
+for ($i = 0; $i -lt 80; $i++) {{
   if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
   Start-Sleep -Milliseconds 250
 }}
-Start-Sleep -Milliseconds 350
+Start-Sleep -Milliseconds 400
 $cur = '{cur_s}'
 $new = '{new_s}'
 $bak = '{bak_s}'
-if (Test-Path $bak) {{ Remove-Item -Force $bak }}
-Move-Item -Force $cur $bak
-Copy-Item -Force $new $cur
-if (Test-Path $cur) {{
-  Start-Process -FilePath $cur
-  Start-Sleep -Seconds 2
-  Remove-Item -Force $bak, $new
-}} else {{
-  Move-Item -Force $bak $cur
+$replaced = $false
+for ($r = 0; $r -lt 15; $r++) {{
+  try {{
+    if (Test-Path $bak) {{ Remove-Item -Force $bak -ErrorAction Stop }}
+    if (Test-Path $cur) {{ Move-Item -Force $cur $bak -ErrorAction Stop }}
+    Copy-Item -Force $new $cur -ErrorAction Stop
+    if (Test-Path $cur) {{
+      $replaced = $true
+      break
+    }}
+  }} catch {{
+    Log \"Retry $($r + 1) failed: $($_.Exception.Message)\"
+    Start-Sleep -Milliseconds 350
+  }}
 }}
-Remove-Item -Force $MyInvocation.MyCommand.Path
-"#
+if ($replaced) {{
+  Log \"Replaced $cur successfully, relaunching...\"
+  $wd = Split-Path -Parent $cur
+  Start-Process -FilePath $cur -WorkingDirectory $wd
+  Start-Sleep -Seconds 2
+  Remove-Item -Force $bak, $new -ErrorAction SilentlyContinue
+}} else {{
+  Log \"Replace failed, rolling back...\"
+  if ((Test-Path $bak) -and (-not (Test-Path $cur))) {{
+    Move-Item -Force $bak $cur -ErrorAction SilentlyContinue
+  }}
+  if (Test-Path $cur) {{
+    Start-Process -FilePath $cur -WorkingDirectory (Split-Path -Parent $cur)
+  }}
+}}
+Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
+"
         );
         fs::write(&script_path, script.as_bytes()).map_err(|_| "无法写入自动更新脚本")?;
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         let ps = PathBuf::from(root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-        Command::new(ps)
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-WindowStyle",
-                "Hidden",
-                "-File",
-            ])
-            .arg(&script_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x08000000 | 0x00000008)
-            .spawn()
+        let args = [
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+        ];
+        // Note: CREATE_NO_WINDOW and DETACHED_PROCESS are mutually exclusive in Win32 CreateProcessW!
+        // Use CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP (and try CREATE_BREAKAWAY_FROM_JOB first).
+        let spawn_with = |flags: u32| {
+            Command::new(&ps)
+                .args(args)
+                .arg(&script_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(flags)
+                .spawn()
+        };
+        spawn_with(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+            .or_else(|_| spawn_with(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP))
             .map_err(|_| "启动自动更新替换器失败")?;
         Ok(true) // caller should clean up & exit
     }
