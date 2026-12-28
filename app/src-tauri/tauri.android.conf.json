@@ -1,10 +1,10 @@
 {
-  "version": "4.24.0",
+  "version": "4.25.0",
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "HopWay · Net Cage"
+        "title": "DuoVect · Net Cage"
       }
     ]
   }

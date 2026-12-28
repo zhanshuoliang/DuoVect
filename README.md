@@ -1,10 +1,10 @@
 <div align="center">
 
 <a href="https://github.com/zhanshuoliang/HopWay">
-  <img src="app/public/hopway-icon.png" alt="HopWay" width="84" />
+  <img src="app/src-tauri/icons/128x128.png" alt="DuoVect" width="84" />
 </a>
 
-<h1>HopWay</h1>
+<h1>DuoVect</h1>
 
 <p>
   <strong>Lock your AI & critical traffic to a static residential ISP — Fail-Closed by design.</strong>
@@ -31,20 +31,20 @@
 
 <br />
 
-<img src="docs/assets/hopway-hero.png" alt="HopWay Desktop and Android Two-Hop Dashboard" width="920" />
+<img src="docs/assets/duovect-hero.png" alt="DuoVect Desktop and Android Two-Hop Dashboard" width="920" />
 
 </div>
 
 ---
 
-## Why HopWay?
+## Why DuoVect?
 
-Most proxy clients route AI tools through shared datacenter nodes — triggering sudden risk flags, CAPTCHAs, or account bans when nodes rotate or drop. **HopWay** chains a fast **Hop 1 relay pool** into your dedicated **Hop 2 static residential ISP**, guarded by an embedded Rust watchdog that cuts traffic the instant your exit IP drifts.
+Most proxy clients route AI tools through shared datacenter nodes — triggering sudden risk flags, CAPTCHAs, or account bans when nodes rotate or drop. **DuoVect** *(formerly HopWay)* chains a fast **Hop 1 relay pool** into your dedicated **Hop 2 static residential ISP**, guarded by an embedded Rust watchdog that cuts traffic the instant your exit IP drifts.
 
 - **Two-Hop Static Exit** — Chain any Clash/Base64 subscription relay pool into a SOCKS5/HTTP static residential ISP with exit-aware auto-failover.
-- **Fail-Closed AI Guard** — Instant circuit-breaker on IP drift or core failure; blocks WebRTC STUN & IPv6 leaks so your real IP is never exposed.
+- **Fail-Closed AI Guard** — Instant circuit-breaker on IP drift or core failure; blocks WebRTC STUN & IPv6 leaks, plus scoped AI Cage desktop launchers & protected CLI terminals.
 - **Desktop & Android Native** — One unified dark-obsidian two-hop radar UI across Windows, macOS, and Android (`VpnService` per-app AI guard).
-- **Zero-Touch Operations** — Built-in Mihomo core, encrypted cross-device config seed (`HWP1`), and SHA-256 verified one-click OTA updates.
+- **Zero-Touch Operations** — Built-in Mihomo core, encrypted cross-device config seed (`HWP1`), adaptive taskbar tray icons, and SHA-256 verified one-click OTA updates.
 
 ---
 
@@ -84,5 +84,5 @@ For Android APK compilation and signing steps, see [docs/DEVELOPMENT.md](docs/DE
 Powered by [Mihomo (Clash.Meta)](https://github.com/MetaCubeX/mihomo) and [Tauri 2](https://v2.tauri.app/).
 
 <div align="center">
-  <sub>HopWay · Relay Fast, Exit Locked · Fail-Closed by Design</sub>
+  <sub>DuoVect · Relay Fast, Exit Locked · Fail-Closed by Design</sub>
 </div>

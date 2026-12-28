@@ -15,7 +15,8 @@ import "flag-icons/css/flag-icons.min.css";
 import flagCountries from "flag-icons/country.json";
 import { CagedAppModal, CustomProxyModal, SubscriptionModal } from "./Modals.jsx";
 import { ObsidianDashboard } from "./ObsidianDashboard.jsx";
-import hopwayIconUrl from "./assets/hopway-icon.png";
+import titleLight from "./assets/duovect/title-on-light.svg";
+import titleDark from "./assets/duovect/title-on-dark.svg";
 import {
   AddProfileMenuDialog, CheckupSheet, CoreLogsSheet, FirewallSheet,
   RulesSheet, ThemeSheet,
@@ -87,7 +88,7 @@ const DEMO_OVERVIEW = {
       { id: "clean-browser", name: "纯净检测浏览器", kind: "clean_browser", exePath: "", injectChromiumFlags: true, lang: "en-US", timezone: "Asia/Tokyo" },
     ],
   },
-  core: { running: true, binaryPath: "core\\mihomo.exe", binarySource: "HopWay 独立内置内核", geodataReady: true, geodataFiles: ["geosite-private.mrs", "geosite-cn.mrs", "geoip-cn.mrs"], controllerPort: 19097, dailyPort: 7897, mihomoCagePort: 17891, lastError: null, configReady: true },
+  core: { running: true, binaryPath: "core\\mihomo.exe", binarySource: "DuoVect 独立内置内核", geodataReady: true, geodataFiles: ["geosite-private.mrs", "geosite-cn.mrs", "geoip-cn.mrs"], controllerPort: 19097, dailyPort: 7897, mihomoCagePort: 17891, lastError: null, configReady: true },
   gate: {
     state: "open", cagePort: 17899, upstreamPort: 17891, pinnedIp: "203.0.113.10", observedIp: "203.0.113.10", observedCountry: "jp", activeConnections: 3, recoveryHits: 2, recoveryThreshold: 2, lastCheckedAt: Math.floor(Date.now() / 1000), tripReason: null,
     auditLogs: [
@@ -458,7 +459,7 @@ export function App() {
       if (!disposed && e.payload) {
         setOtaInfo(e.payload);
         if (e.payload.hasUpdate) {
-          showToast(`发现 HopWay 新版本 v${e.payload.latestVersion}，可在「设置」中一键升级`);
+          showToast(`发现 DuoVect 新版本 v${e.payload.latestVersion}，可在「设置」中一键升级`);
         }
       }
     }).then((u) => { if (disposed) u(); else unsubs.push(u); });
@@ -914,7 +915,7 @@ export function App() {
             <button
               className="obs-shield-btn"
               onClick={guardClick(() => native && invoke("show_main"))}
-              title={`点击打开 HopWay 主界面\n${ipHoverTitle}`}
+              title={`点击打开 DuoVect 主界面\n${ipHoverTitle}`}
             >
               <ShieldGlyph size={21} />
             </button>
@@ -1046,8 +1047,14 @@ export function App() {
       {/* Frameless Title Bar */}
       <header className="fc-titlebar" onMouseDown={isAndroid ? undefined : dragWindow}>
         <div className="fc-title-brand">
-          <img className="fc-title-logo-img" src={hopwayIconUrl} alt="HopWay" draggable={false} />
-          <span>HopWay</span>
+          <img
+            className="fc-title-lockup"
+            src={resolvedTheme === "dark" ? titleDark : titleLight}
+            width={96}
+            height={24}
+            alt="DuoVect"
+            draggable={false}
+          />
           {!isAndroid && overview.isElevated && <span className="fc-admin-tag">管理员</span>}
           {isAndroid && <span className="fc-admin-tag">{overview.store.androidVpnMode === "ai_only" ? "AI 专属护航" : "全局分流"}</span>}
         </div>
@@ -1497,7 +1504,7 @@ export function App() {
                   <p className="m3-muted" style={{ margin: 0, fontSize: 12 }}>
                     {mode === "ai_only"
                       ? "仅以下已勾选的 AI 应用进入 VPN 并锁死静态出口，微信/支付宝/银行/摄像头完全绕过 VPN，省电且零风控弹窗。"
-                      : "全机海外流量走 HopWay，国内流量走直连，AI 应用与域名依然强制锁死静态出口并受门卫 REJECT 硬熔断保护。"}
+                      : "全机海外流量走 DuoVect，国内流量走直连，AI 应用与域名依然强制锁死静态出口并受门卫 REJECT 硬熔断保护。"}
                   </p>
                 </div>
 
@@ -1710,7 +1717,7 @@ export function App() {
                             {isCustom ? "已指定路径" : meta.found ? `已找到 ${meta.exeCount} 个程序文件` : "点编辑指定路径"}
                           </span>
                           {managedRunning && (
-                            <span className="fc-badge sm ok" title="退出 HopWay 时将优雅同步关闭该应用">
+                            <span className="fc-badge sm ok" title="退出 DuoVect 时将优雅同步关闭该应用">
                               已托管 · 退出同步关闭
                             </span>
                           )}
@@ -2201,7 +2208,7 @@ export function App() {
                 <div className="fc-list-tile">
                   <div>
                     <div className="fc-tile-title">开机自启</div>
-                    <div className="fc-tile-sub">登录系统时自动启动 HopWay（Windows 注册表 / macOS LaunchAgent）</div>
+                    <div className="fc-tile-sub">登录系统时自动启动 DuoVect（Windows 注册表 / macOS LaunchAgent）</div>
                   </div>
                   <button
                     className={`fc-switch ${overview.launchAtLogin ? "on" : ""}`}
@@ -2222,7 +2229,7 @@ export function App() {
                 <div className="fc-list-tile">
                   <div>
                     <div className="fc-tile-title">启动时自动运行内核</div>
-                    <div className="fc-tile-sub">打开 HopWay 后自动拉起内置 Mihomo、恢复代理与静态出口校验</div>
+                    <div className="fc-tile-sub">打开 DuoVect 后自动拉起内置 Mihomo、恢复代理与静态出口校验</div>
                   </div>
                   <button
                     className={`fc-switch ${overview.store.autoStartCore ? "on" : ""}`}
@@ -2264,7 +2271,7 @@ export function App() {
                 <div className="fc-list-tile">
                   <div>
                     <div className="fc-tile-title">启动时显示桌面悬浮窗</div>
-                    <div className="fc-tile-sub">控制贴边悬浮状态窗是否随 HopWay 启动自动显示</div>
+                    <div className="fc-tile-sub">控制贴边悬浮状态窗是否随 DuoVect 启动自动显示</div>
                   </div>
                   <button
                     className={`fc-switch ${overview.store.showWidgetOnStart ? "on" : ""}`}
@@ -2583,7 +2590,7 @@ export function App() {
             rules={firewallRules}
             busy={busy}
             onRefresh={() => setFirewallRevision((v) => v + 1)}
-            onClearAll={() => changeFirewall("clear_all_firewall_locks", {}, "已清理 HopWay 进程保护规则")}
+            onClearAll={() => changeFirewall("clear_all_firewall_locks", {}, "已清理 DuoVect 进程保护规则")}
             onClose={() => setActiveSheet(null)}
           />
         )}
@@ -2659,7 +2666,7 @@ export function App() {
               </button>
             </div>
             <p className="m3-muted">{takeoverPrompt.message}</p>
-            <p className="m3-muted" style={{ fontSize: 12 }}>请先确认已保存当前工作。HopWay 将先尝试优雅关闭旧窗口，再通过 Fail-Closed 门卫重新启动。</p>
+            <p className="m3-muted" style={{ fontSize: 12 }}>请先确认已保存当前工作。DuoVect 将先尝试优雅关闭旧窗口，再通过 Fail-Closed 门卫重新启动。</p>
             <div className="m3-dialog-footer">
               <button type="button" className="m3-btn outlined" onClick={() => setTakeoverPrompt(null)} disabled={busy}>取消</button>
               <button

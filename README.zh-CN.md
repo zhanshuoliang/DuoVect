@@ -1,10 +1,10 @@
 <div align="center">
 
 <a href="https://github.com/zhanshuoliang/HopWay">
-  <img src="app/public/hopway-icon.png" alt="HopWay" width="84" />
+  <img src="app/src-tauri/icons/128x128.png" alt="DuoVect" width="84" />
 </a>
 
-<h1>HopWay（跳径）</h1>
+<h1>DuoVect</h1>
 
 <p>
   <strong>把 AI 与关键业务的出口流量，锁死在你的静态住宅 ISP 上 —— 天生 Fail-Closed。</strong>
@@ -31,20 +31,20 @@
 
 <br />
 
-<img src="docs/assets/hopway-hero.png" alt="HopWay 桌面端与 Android 双跳雷达界面预览" width="920" />
+<img src="docs/assets/duovect-hero.png" alt="DuoVect 桌面端与 Android 双跳雷达界面预览" width="920" />
 
 </div>
 
 ---
 
-## 为什么用 HopWay？
+## 为什么用 DuoVect？
 
-普通代理客户端经常在公共机房节点间切换，极易触发 Claude / ChatGPT / Codex 等服务的风控验证甚至封号。**HopWay** 将高速**第一跳中转池**与你的**第二跳静态住宅 ISP 出口**编排在一起，并由内置 Rust 门卫实时护航——出口 IP 一旦漂移立刻熔断，绝不偷偷直连泄底。
+普通代理客户端经常在公共机房节点间切换，极易触发 Claude / ChatGPT / Codex 等服务的风控验证甚至封号。**DuoVect**（原 HopWay）将高速**第一跳中转池**与你的**第二跳静态住宅 ISP 出口**编排在一起，并由内置 Rust 门卫实时护航——出口 IP 一旦漂移立刻熔断，绝不偷偷直连泄底。
 
 - **双跳静态出口** — 任意 Clash / Base64 机场订阅直连静态 SOCKS5 / HTTP 出口，支持出口链路感知自动换线与断连刷新。
-- **Fail-Closed 熔断护航** — 出口漂移或内核异常瞬间断连；底层屏蔽 WebRTC STUN 与 IPv6 泄露，绝不暴露真实国内 IP。
+- **Fail-Closed 熔断护航** — 出口漂移或内核异常瞬间断连；底层屏蔽 WebRTC STUN 与 IPv6 泄露，支持 AI Cage 桌面安全启动、进程一键接管与受保护 CLI 终端。
 - **全平台原生体验** — Windows / macOS 桌面端与 Android 原生 `VpnService`（分应用 AI 专属护航）共用同一套零嵌套双跳地图界面。
-- **开箱即用与自动升级** — 内置 Mihomo 内核、零侵入不改其他代理软件、支持 `HWP1` 跨设备加密配置种子与 SHA-256 校验一键 OTA 更新。
+- **开箱即用与自动升级** — 内置 Mihomo 内核、深浅自适应 6 状态系统托盘、支持 `HWP1` 跨设备加密配置种子与 SHA-256 校验一键 OTA 更新。
 
 ---
 
@@ -84,5 +84,5 @@ Android APK 编译与签名步骤请查阅 [docs/DEVELOPMENT.md](docs/DEVELOPMEN
 底层核心与框架基于 [Mihomo (Clash.Meta)](https://github.com/MetaCubeX/mihomo) 与 [Tauri 2](https://v2.tauri.app/) 构建。
 
 <div align="center">
-  <sub>HopWay · 中转可达，出口锁定 · Fail-Closed by Design</sub>
+  <sub>DuoVect · 中转可达，出口锁定 · Fail-Closed by Design</sub>
 </div>

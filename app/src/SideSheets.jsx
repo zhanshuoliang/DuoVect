@@ -195,7 +195,7 @@ export function FirewallSheet({ rules, busy, onRefresh, onClearAll, onClose }) {
   return (
     <SheetShell title={`Windows 防火墙审计 (${activeCount})`} onClose={onClose}>
       <p className="m3-muted">
-        以下规则由 HopWay 写入 Windows Defender 防火墙（前缀 <code className="mono">HopWay-NetCage-</code>）。这些进程保护规则会在软件退出后继续生效。
+        以下规则由 DuoVect 写入 Windows Defender 防火墙（前缀 <code className="mono">HopWay-NetCage-</code>）。这些进程保护规则会在软件退出后继续生效。
       </p>
       <div style={{ display: "flex", gap: 8 }}>
         <button className="fc-btn tonal sm" disabled={busy} onClick={onRefresh}>核验刷新</button>
@@ -206,7 +206,7 @@ export function FirewallSheet({ rules, busy, onRefresh, onClearAll, onClose }) {
 
       {rules.length === 0 ? (
         <div className="fc-card tonal" style={{ padding: 16, fontSize: 13, color: "var(--m3-on-surface-variant)" }}>
-          当前没有 HopWay 进程保护规则。
+          当前没有 DuoVect 进程保护规则。
         </div>
       ) : (
         <div className="fc-list-group">

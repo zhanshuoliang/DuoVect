@@ -9,6 +9,8 @@ mod node_uri;
 mod store;
 mod sysproxy;
 #[cfg(not(target_os = "android"))]
+mod tray_assets;
+#[cfg(not(target_os = "android"))]
 mod tray_icon;
 mod updater;
 
@@ -77,7 +79,7 @@ struct TrayInner {
     mode_global_item: MenuItem<tauri::Wry>,
     mode_direct_item: MenuItem<tauri::Wry>,
     widget_item: MenuItem<tauri::Wry>,
-    last_visual: Option<tray_icon::TrayVisualState>,
+    last_visual: Option<(tray_icon::TrayVisualState, bool, u32)>,
     last_tooltip: String,
 }
 
@@ -551,7 +553,7 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
         .or(gate.observed_ip.as_deref())
         .unwrap_or("未锁定");
     let title = if !core_running {
-        "HopWay · 已停止".to_owned()
+        "DuoVect · 已停止".to_owned()
     } else {
         match gate.state.as_str() {
             "open" => format!("🟢 出口已锁定 · {ip}"),
@@ -579,6 +581,8 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
         .unwrap_or(gate.state != "core_stopped");
     let tun_active = cfg.tun_enabled && firewall::is_elevated();
     let visual = tray_icon::TrayVisualState::from_runtime(&gate.state, core_running, tun_active);
+    let (taskbar_dark, tray_px) = tray_icon::current_tray_style();
+    let visual_key = (visual, taskbar_dark, tray_px);
 
     let Some(handles) = app.try_state::<TrayHandles>() else { return };
     if let Ok(mut guard) = handles.0.lock() {
@@ -603,10 +607,10 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
             let tooltip = match gate.state.as_str() {
                 "tripped" => {
                     let reason = gate.trip_reason.as_deref().unwrap_or("出口异常已阻断");
-                    format!("HopWay · 已熔断拦截\n{reason}")
+                    format!("DuoVect · 已熔断拦截\n{reason}")
                 }
-                _ if !core_running => "HopWay · 内核已停止（点击打开菜单）".into(),
-                _ => format!("HopWay · {}\n{route_text}", state_label.trim_start_matches(|c: char| !c.is_ascii_alphabetic() && !('\u{4e00}'..='\u{9fff}').contains(&c)).trim()),
+                _ if !core_running => "DuoVect · 内核已停止（点击打开菜单）".into(),
+                _ => format!("DuoVect · {}\n{route_text}", state_label.trim_start_matches(|c: char| !c.is_ascii_alphabetic() && !('\u{4e00}'..='\u{9fff}').contains(&c)).trim()),
             };
 
             let _ = inner.status_item.set_text(&state_label);
@@ -622,13 +626,16 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
             let _ = inner.widget_item.set_text(if widget_visible { "📌 隐藏贴边小组件" } else { "📌 显示贴边小组件" });
-            if inner.last_visual != Some(visual) {
-                let _ = inner.tray.set_icon(Some(tray_icon::icon_for_state(visual)));
-                inner.last_visual = Some(visual);
+            if inner.last_visual != Some(visual_key) {
+                let img = tray_icon::icon_for_state_styled(visual, taskbar_dark, tray_px);
+                if inner.tray.set_icon(Some(img)).is_ok() {
+                    inner.last_visual = Some(visual_key);
+                }
             }
             if inner.last_tooltip != tooltip {
-                let _ = inner.tray.set_tooltip(Some(&tooltip));
-                inner.last_tooltip = tooltip;
+                if inner.tray.set_tooltip(Some(&tooltip)).is_ok() {
+                    inner.last_tooltip = tooltip;
+                }
             }
         }
     };
@@ -2439,7 +2446,13 @@ pub fn run() {
                 }
             }
             #[cfg(not(target_os = "android"))]
-            let tray_icon_img = tray_icon::icon_for_state(tray_icon::TrayVisualState::Stopped);
+            let initial_tray_style = tray_icon::current_tray_style();
+            #[cfg(not(target_os = "android"))]
+            let tray_icon_img = tray_icon::icon_for_state_styled(
+                tray_icon::TrayVisualState::Stopped,
+                initial_tray_style.0,
+                initial_tray_style.1,
+            );
 
             // Background gentle OTA update check 6 seconds after startup (never auto-restarts)
             if initial_cfg.auto_check_update {
@@ -2611,10 +2624,10 @@ pub fn run() {
                 let mode_submenu = Submenu::with_items(app, "🌐 出站模式", true, &[&mode_rule_item, &mode_global_item, &mode_direct_item])?;
                 let sysproxy_item = MenuItem::with_id(app, "toggle_sysproxy", "○ 系统代理：已关闭", true, None::<&str>)?;
                 let sep2 = PredefinedMenuItem::separator(app)?;
-                let main_item = MenuItem::with_id(app, "main", "🖥 打开 HopWay 主界面", true, None::<&str>)?;
+                let main_item = MenuItem::with_id(app, "main", "🖥 打开 DuoVect 主界面", true, None::<&str>)?;
                 let widget_item = MenuItem::with_id(app, "toggle_widget", "📌 显示贴边小组件", true, None::<&str>)?;
                 let sep3 = PredefinedMenuItem::separator(app)?;
-                let quit_item = MenuItem::with_id(app, "quit", "⏻ 退出 HopWay（同步关闭 AI Cage）", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", "⏻ 退出 DuoVect（同步关闭 AI Cage）", true, None::<&str>)?;
                 let menu = Menu::with_items(
                     app,
                     &[
@@ -2635,7 +2648,7 @@ pub fn run() {
 
                 let tray = TrayIconBuilder::new()
                     .icon(tray_icon_img)
-                    .tooltip("HopWay · Net Cage")
+                    .tooltip("DuoVect · Net Cage")
                     .menu(&menu)
                     .show_menu_on_left_click(false)
                     .on_tray_icon_event(|tray, event| {
@@ -2768,8 +2781,12 @@ pub fn run() {
                     mode_global_item,
                     mode_direct_item,
                     widget_item,
-                    last_visual: Some(tray_icon::TrayVisualState::Stopped),
-                    last_tooltip: "HopWay · Net Cage".into(),
+                    last_visual: Some((
+                        tray_icon::TrayVisualState::Stopped,
+                        initial_tray_style.0,
+                        initial_tray_style.1,
+                    )),
+                    last_tooltip: "DuoVect · Net Cage".into(),
                 });
                 if let Some(st) = app.try_state::<RuntimeState>() {
                     let cfg_now = st.config.lock().unwrap().clone();
@@ -2790,6 +2807,13 @@ pub fn run() {
             #[cfg(windows)]
             if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }) {
                 update_window_region(window, None);
+            }
+            if matches!(event, tauri::WindowEvent::ThemeChanged(_) | tauri::WindowEvent::ScaleFactorChanged { .. }) {
+                if let Some(st) = window.app_handle().try_state::<RuntimeState>() {
+                    let cfg_now = st.config.lock().unwrap().clone();
+                    let snap_now = st.gatekeeper.snapshot();
+                    update_tray(window.app_handle(), &cfg_now, &snap_now);
+                }
             }
             if window.label() == "widget" {
                 if let tauri::WindowEvent::Moved(_) = event {

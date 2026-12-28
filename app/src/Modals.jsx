@@ -469,7 +469,7 @@ export function CagedAppModal({ initial, defaultKind = "custom", busy, onClose, 
           <span>启动时注入 Chromium/Electron 防泄露参数（禁 WebRTC / QUIC / 本地 DNS）</span>
         </label>
 
-        <p className="m3-muted">保存后从 HopWay 打开程序，即可在此次启动时使用门卫代理。</p>
+        <p className="m3-muted">保存后从 DuoVect 打开程序，即可在此次启动时使用门卫代理。</p>
         {error && <div className="m3-pill err" style={{ height: "auto", padding: "8px 12px", borderRadius: 12 }}>{error}</div>}
 
         <div className="m3-dialog-footer">
