@@ -76,17 +76,30 @@ struct TrayInner {
     status_item: MenuItem<tauri::Wry>,
     route_item: MenuItem<tauri::Wry>,
     core_item: MenuItem<tauri::Wry>,
+    sysproxy_item: MenuItem<tauri::Wry>,
+    tun_item: MenuItem<tauri::Wry>,
     probe_item: MenuItem<tauri::Wry>,
     mode_submenu: Submenu<tauri::Wry>,
-    sysproxy_item: MenuItem<tauri::Wry>,
     mode_rule_item: MenuItem<tauri::Wry>,
     mode_global_item: MenuItem<tauri::Wry>,
     mode_direct_item: MenuItem<tauri::Wry>,
+    relay_submenu: Submenu<tauri::Wry>,
+    relay_items: Vec<(MenuItem<tauri::Wry>, String)>,
+    relay_sep: PredefinedMenuItem<tauri::Wry>,
+    relay_auto_item: MenuItem<tauri::Wry>,
+    ai_submenu: Submenu<tauri::Wry>,
+    ai_ag_item: MenuItem<tauri::Wry>,
+    ai_cl_item: MenuItem<tauri::Wry>,
+    ai_cx_item: MenuItem<tauri::Wry>,
+    ai_dv_item: MenuItem<tauri::Wry>,
+    ai_term_item: MenuItem<tauri::Wry>,
+    copy_env_item: MenuItem<tauri::Wry>,
     main_item: MenuItem<tauri::Wry>,
     widget_item: MenuItem<tauri::Wry>,
     quit_item: MenuItem<tauri::Wry>,
     last_visual: Option<(tray_icon::TrayVisualState, bool, u32)>,
     last_tooltip: String,
+    last_relay_names: Vec<String>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -95,13 +108,15 @@ struct TrayHandles(Mutex<Option<TrayInner>>);
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WidgetDockInfo {
-    dock: String, // "float" | "top" | "right" | "left"
+    dock: String, // "float" | "top" | "right" | "left" | "peek"
     expanded: bool,
+    peek_open: bool,
 }
 
 struct WidgetDockInner {
     dock: String,
     expanded: bool,
+    peek_open: bool,
     move_seq: u64,
     ignore_move_until: std::time::Instant,
 }
@@ -113,6 +128,7 @@ impl Default for WidgetDockState {
         Self(Mutex::new(WidgetDockInner {
             dock: "float".into(),
             expanded: false,
+            peek_open: false,
             move_seq: 0,
             ignore_move_until: std::time::Instant::now(),
         }))
@@ -681,23 +697,23 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
             let tun_suffix = if core_running && tun_active { " · TUN" } else { "" };
             let state_label = if en {
                 match gate.state.as_str() {
-                    "open" => format!("🟢 Net Cage: Locked{tun_suffix}"),
-                    "tripped" => "🔴 Net Cage: Tripped (Blocked)".into(),
-                    "recovering" => "🟠 Net Cage: Auto-recovering".into(),
-                    "verifying" => "🟠 Net Cage: Verifying exit".into(),
-                    "unconfigured" if core_running => format!("🔵 Daily Proxy Active{tun_suffix} (No Static Exit)"),
-                    "unconfigured" => "⚪ Net Cage: Exit Unconfigured".into(),
-                    _ => "⚪ Net Cage: Core Stopped".into(),
+                    "open" => format!("● Exit Locked{tun_suffix}"),
+                    "tripped" => "● Tripped (Fail-Closed)".into(),
+                    "recovering" => "● Auto-Recovering...".into(),
+                    "verifying" => "● Verifying Exit...".into(),
+                    "unconfigured" if core_running => format!("● Daily Proxy{tun_suffix}"),
+                    "unconfigured" => "○ Exit Unconfigured".into(),
+                    _ => "○ Core Stopped".into(),
                 }
             } else {
                 match gate.state.as_str() {
-                    "open" => format!("🟢 Net Cage：已锁定放行{tun_suffix}"),
-                    "tripped" => "🔴 Net Cage：已熔断拦截（断开保护）".into(),
-                    "recovering" => "🟠 Net Cage：自动恢复复检中".into(),
-                    "verifying" => "🟠 Net Cage：正在校验出口".into(),
-                    "unconfigured" if core_running => format!("🔵 日常代理运行中{tun_suffix}（待配静态出口）"),
-                    "unconfigured" => "⚪ Net Cage：待配置静态出口".into(),
-                    _ => "⚪ Net Cage：内核已停止".into(),
+                    "open" => format!("● 出口已锁定{tun_suffix}"),
+                    "tripped" => "● 已熔断拦截（严禁泄底）".into(),
+                    "recovering" => "● 自动恢复复检中...".into(),
+                    "verifying" => "● 正在校验出口...".into(),
+                    "unconfigured" if core_running => format!("● 日常代理运行中{tun_suffix}"),
+                    "unconfigured" => "○ 待配置静态出口".into(),
+                    _ => "○ 内核已停止".into(),
                 }
             };
             let relay = cfg.active_relay.as_deref().unwrap_or(if en { "No Relay" } else { "未选中转" });
@@ -707,9 +723,9 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
                 .or(gate.observed_ip.as_deref())
                 .unwrap_or(if en { "Unlocked" } else { "未锁定" });
             let route_text = if en {
-                format!("Route: {relay} → {ip}")
+                format!("{relay} → {ip}")
             } else {
-                format!("链路：{relay} → {ip}")
+                format!("{relay} → {ip}")
             };
             let tooltip = match gate.state.as_str() {
                 "tripped" => {
@@ -717,66 +733,138 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
                     if en { format!("DuoVect · Tripped\n{reason}") } else { format!("DuoVect · 已熔断拦截\n{reason}") }
                 }
                 _ if !core_running => if en {
-                    "DuoVect · Core Stopped (Click to open)".into()
+                    "DuoVect · Core Stopped".into()
                 } else {
-                    "DuoVect · 内核已停止（点击打开菜单）".into()
+                    "DuoVect · 内核已停止".into()
                 },
-                _ => format!("DuoVect · {}\n{route_text}", state_label.trim_start_matches(|c: char| !c.is_ascii_alphabetic() && !('\u{4e00}'..='\u{9fff}').contains(&c)).trim()),
+                _ => format!("DuoVect · {}\n{route_text}", state_label.trim_start_matches(['●', '○', ' '])),
             };
 
             let _ = inner.status_item.set_text(&state_label);
             let _ = inner.route_item.set_text(&route_text);
             let _ = inner.core_item.set_text(if core_running {
-                if en { "⏹ Stop Two-Hop Guard" } else { "⏹ 停止双跳护航" }
+                if en { "■  Stop Two-Hop Guard" } else { "■  停止双跳护航" }
             } else if en {
-                "▶ Start Two-Hop Guard"
+                "▶  Start Two-Hop Guard"
             } else {
-                "▶ 启动双跳护航"
+                "▶  启动双跳护航"
             });
-            let _ = inner.probe_item.set_text(if en { "🛡 Probe Exit IP Now" } else { "🛡 立即复检出口 IP" });
-            let _ = inner.mode_submenu.set_text(if en { "🌐 Outbound Mode" } else { "🌐 出站模式" });
             let sys_on = sysproxy::read_status(cfg.daily_port).matches_hopway;
             let _ = inner.sysproxy_item.set_text(if sys_on {
-                if en { "✓ System Proxy: On" } else { "✓ 系统代理：已开启" }
+                if en { format!("✓  System Proxy (:{})", cfg.daily_port) } else { format!("✓  系统代理 (:{})", cfg.daily_port) }
             } else if en {
-                "○ System Proxy: Off"
+                "    System Proxy".into()
             } else {
-                "○ 系统代理：已关闭"
+                "    系统代理".into()
+            });
+            let _ = inner.tun_item.set_text(if cfg.tun_enabled {
+                if tun_active {
+                    if en { "✓  TUN Virtual NIC (Active)" } else { "✓  TUN 虚拟网卡（生效中）" }
+                } else if en {
+                    "✓  TUN Virtual NIC (Needs Admin)"
+                } else {
+                    "✓  TUN 虚拟网卡（需管理员权限）"
+                }
+            } else if en {
+                "    TUN Virtual NIC"
+            } else {
+                "    TUN 虚拟网卡"
+            });
+            let _ = inner.probe_item.set_text(if en { "    Probe Exit IP Now" } else { "    立即复检出口 IP" });
+            let mode_cur = match cfg.daily_mode.as_str() {
+                "global" => if en { "Global" } else { "全局" },
+                "direct" => if en { "Direct" } else { "直连" },
+                _ => if en { "Rule" } else { "规则" },
+            };
+            let _ = inner.mode_submenu.set_text(if en {
+                format!("    Outbound Mode ({mode_cur})")
+            } else {
+                format!("    出站模式（{mode_cur}）")
             });
             let _ = inner.mode_rule_item.set_text(if cfg.daily_mode == "rule" {
-                if en { "● Rule (CN Direct)" } else { "● 智能分流（国内直连）" }
+                if en { "●  Rule (CN Direct)" } else { "●  智能分流（国内直连）" }
             } else if en {
-                "   Rule (CN Direct)"
+                "    Rule (CN Direct)"
             } else {
-                "   智能分流（国内直连）"
+                "    智能分流（国内直连）"
             });
             let _ = inner.mode_global_item.set_text(if cfg.daily_mode == "global" {
-                if en { "● Global Static" } else { "● 全局静态" }
+                if en { "●  Global Static" } else { "●  全局静态" }
             } else if en {
-                "   Global Static"
+                "    Global Static"
             } else {
-                "   全局静态"
+                "    全局静态"
             });
             let _ = inner.mode_direct_item.set_text(if cfg.daily_mode == "direct" {
-                if en { "● Direct" } else { "● 直连" }
+                if en { "●  Direct" } else { "●  直连" }
             } else if en {
-                "   Direct"
+                "    Direct"
             } else {
-                "   直连"
+                "    直连"
             });
-            let _ = inner.main_item.set_text(if en { "🖥 Open DuoVect" } else { "🖥 打开 DuoVect 主界面" });
+
+            // Sync top-6 Hop 1 relay submenu (starred + proven-good + active first)
+            let _ = inner.relay_submenu.set_text(if en { "    Switch Hop 1 Relay" } else { "    切换中转节点" });
+            let _ = inner.relay_auto_item.set_text(if en { "⚡  Auto Speed-Test & Pick Fastest" } else { "⚡  自动测速并切最快" });
+            let mut ordered: Vec<String> = Vec::new();
+            let all_names: Vec<String> = cfg.collect_relay_proxies().into_iter().map(|(n, _, _)| n).collect();
+            if let Some(cur) = &cfg.active_relay {
+                if all_names.contains(cur) { ordered.push(cur.clone()); }
+            }
+            for s in &cfg.fallback_pool {
+                if all_names.contains(s) && !ordered.contains(s) { ordered.push(s.clone()); }
+            }
+            for g in &cfg.relay_good {
+                if all_names.contains(g) && !ordered.contains(g) { ordered.push(g.clone()); }
+            }
+            for n in &all_names {
+                if ordered.len() >= 6 { break; }
+                if !ordered.contains(n) { ordered.push(n.clone()); }
+            }
+            ordered.truncate(6);
+            if ordered != inner.last_relay_names {
+                for (item, _) in inner.relay_items.drain(..) {
+                    let _ = inner.relay_submenu.remove(&item);
+                }
+                let _ = inner.relay_submenu.remove(&inner.relay_sep);
+                let _ = inner.relay_submenu.remove(&inner.relay_auto_item);
+                for (idx, name) in ordered.iter().enumerate() {
+                    let is_cur = cfg.active_relay.as_deref() == Some(name.as_str());
+                    let is_star = cfg.fallback_pool.contains(name);
+                    let prefix = if is_cur { "●  " } else if is_star { "★  " } else { "    " };
+                    if let Ok(mi) = MenuItem::with_id(app, format!("tray_relay_{idx}"), format!("{prefix}{name}"), true, None::<&str>) {
+                        let _ = inner.relay_submenu.append(&mi);
+                        inner.relay_items.push((mi, name.clone()));
+                    }
+                }
+                let _ = inner.relay_submenu.append(&inner.relay_sep);
+                let _ = inner.relay_submenu.append(&inner.relay_auto_item);
+                inner.last_relay_names = ordered;
+            } else {
+                for (item, name) in &inner.relay_items {
+                    let is_cur = cfg.active_relay.as_deref() == Some(name.as_str());
+                    let is_star = cfg.fallback_pool.contains(name);
+                    let prefix = if is_cur { "●  " } else if is_star { "★  " } else { "    " };
+                    let _ = item.set_text(format!("{prefix}{name}"));
+                }
+            }
+
+            let _ = inner.ai_submenu.set_text(if en { "    AI Cage Quick Launch" } else { "    AI Cage 快捷启动" });
+            let _ = inner.ai_term_item.set_text(if en { "    Protected AI Terminal" } else { "    受保护 AI 终端" });
+            let _ = inner.copy_env_item.set_text(if en { "    Copy Terminal Proxy Env" } else { "    复制终端代理命令" });
+            let _ = inner.main_item.set_text(if en { "    Open DuoVect" } else { "    打开 DuoVect 主界面" });
             let widget_visible = app
                 .get_webview_window("widget")
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
             let _ = inner.widget_item.set_text(if widget_visible {
-                if en { "📌 Hide Edge Widget" } else { "📌 隐藏贴边小组件" }
+                if en { "    Hide Edge Widget" } else { "    隐藏贴边小组件" }
             } else if en {
-                "📌 Show Edge Widget"
+                "    Show Edge Widget"
             } else {
-                "📌 显示贴边小组件"
+                "    显示贴边小组件"
             });
-            let _ = inner.quit_item.set_text(if en { "⏻ Quit DuoVect (Close AI Cage)" } else { "⏻ 退出 DuoVect（同步关闭 AI Cage）" });
+            let _ = inner.quit_item.set_text(if en { "    Quit DuoVect" } else { "    退出 DuoVect" });
             if inner.last_visual != Some(visual_key) {
                 let img = tray_icon::icon_for_state_styled(visual, taskbar_dark, tray_px);
                 if inner.tray.set_icon(Some(img)).is_ok() {
@@ -2073,11 +2161,12 @@ fn hide_widget(app: tauri::AppHandle) {
         let _ = &app;
     }
 }
-fn widget_logical_size(dock: &str, expanded: bool) -> (f64, f64) {
+fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool) -> (f64, f64) {
     if expanded {
-        (376.0, 252.0)
+        (376.0, 298.0)
     } else {
         match dock {
+            "peek" => if peek_open { (82.0, 236.0) } else { (16.0, 148.0) },
             "right" | "left" => (82.0, 236.0),
             "top" => (272.0, 64.0),
             _ => (256.0, 72.0),
@@ -2124,22 +2213,22 @@ fn evaluate_widget_snap(app: &tauri::AppHandle) {
     };
 
     if next_dock != cur_dock || next_dock != "float" {
-        apply_widget_geometry(app, next_dock, false, false);
+        apply_widget_geometry(app, next_dock, false, false, false);
     }
     }
 }
 
-fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, explicit_snap: bool) {
+fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, explicit_snap: bool, peek_open: bool) {
     #[cfg(target_os = "android")]
     {
-        let _ = (app, dock, expanded, explicit_snap);
+        let _ = (app, dock, expanded, explicit_snap, peek_open);
         return;
     }
     #[cfg(not(target_os = "android"))]
     {
     let Some(w) = app.get_webview_window("widget") else { return };
     let scale = w.scale_factor().unwrap_or(1.0);
-    let (lw, lh) = widget_logical_size(dock, expanded);
+    let (lw, lh) = widget_logical_size(dock, expanded, peek_open);
     let target_pw = (lw * scale).round() as i32;
     let target_ph = (lh * scale).round() as i32;
 
@@ -2147,6 +2236,7 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
         let mut g = ws.0.lock().unwrap();
         g.dock = dock.to_owned();
         g.expanded = expanded;
+        g.peek_open = peek_open;
         g.ignore_move_until = std::time::Instant::now() + std::time::Duration::from_millis(450);
     }
 
@@ -2154,9 +2244,9 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
     let cur_pos = w.outer_position().ok();
     let cur_size = w.outer_size().ok();
 
-    // Temporarily unlock resizable + low min_size so Windows never clamps narrow vertical dock (68px) to default min width
+    // Temporarily unlock resizable + low min_size so Windows never clamps narrow peek/dock width
     let _ = w.set_resizable(true);
-    let _ = w.set_min_size(Some(tauri::LogicalSize::new(40.0, 30.0)));
+    let _ = w.set_min_size(Some(tauri::LogicalSize::new(12.0, 30.0)));
     let _ = w.set_size(tauri::LogicalSize::new(lw, lh));
 
     let actual_size = w.outer_size().ok();
@@ -2188,7 +2278,7 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
                 };
                 (clamp_x(target_x), if expanded { top + pad } else { top })
             }
-            "right" => {
+            "right" | "peek" => {
                 let target_y = if explicit_snap && !expanded {
                     top + (work.size.height as i32 - ph) / 2
                 } else {
@@ -2225,7 +2315,7 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
     let _ = w.set_resizable(false);
     let _ = app.emit(
         "hopway:widget-dock",
-        WidgetDockInfo { dock: dock.to_owned(), expanded },
+        WidgetDockInfo { dock: dock.to_owned(), expanded, peek_open },
     );
     }
 }
@@ -2233,16 +2323,71 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
 #[tauri::command]
 fn get_widget_dock(state: State<'_, WidgetDockState>) -> WidgetDockInfo {
     let g = state.0.lock().unwrap();
-    WidgetDockInfo { dock: g.dock.clone(), expanded: g.expanded }
+    WidgetDockInfo { dock: g.dock.clone(), expanded: g.expanded, peek_open: g.peek_open }
 }
 
 #[tauri::command]
 fn set_widget_dock(app: tauri::AppHandle, dock: String) {
     let valid = match dock.as_str() {
-        "top" | "right" | "left" => dock.as_str(),
+        "top" | "right" | "left" | "peek" => dock.as_str(),
         _ => "float",
     };
-    apply_widget_geometry(&app, valid, false, true);
+    apply_widget_geometry(&app, valid, false, true, false);
+}
+
+#[tauri::command]
+fn set_widget_peek_open(app: tauri::AppHandle, state: State<'_, WidgetDockState>, open: bool) {
+    let (dock, expanded, cur_open) = {
+        let g = state.0.lock().unwrap();
+        (g.dock.clone(), g.expanded, g.peek_open)
+    };
+    if dock != "peek" || expanded || cur_open == open {
+        return;
+    }
+    apply_widget_geometry(&app, "peek", false, false, open);
+}
+
+#[tauri::command]
+async fn quick_recover_relay(app: tauri::AppHandle, state: State<'_, RuntimeState>) -> Result<AppOverview, String> {
+    let _ = auto_refresh_and_pick_fastest(&app, &state).await?;
+    emit_overview(&app, &state);
+    build_overview(&app, &state)
+}
+
+#[cfg(not(target_os = "android"))]
+fn copy_text_to_clipboard(text: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Ok(mut child) = Command::new("clip.exe")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000)
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(mut child) = Command::new("/usr/bin/pbcopy")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -2268,7 +2413,7 @@ async fn snap_widget_after_drag(app: tauri::AppHandle) {
 #[tauri::command]
 fn set_widget_expanded(app: tauri::AppHandle, state: State<'_, WidgetDockState>, expanded: bool) {
     let dock = state.0.lock().unwrap().dock.clone();
-    apply_widget_geometry(&app, &dock, expanded, false);
+    apply_widget_geometry(&app, &dock, expanded, false, false);
 }
 
 fn spawn_elevated_self() -> Result<(), String> {
@@ -2937,21 +3082,38 @@ pub fn run() {
 
             #[cfg(not(target_os = "android"))]
             {
-                let status_item = MenuItem::with_id(app, "status", "⚪ Net Cage：内核已停止", false, None::<&str>)?;
-                let route_item = MenuItem::with_id(app, "route", "链路：待配置", false, None::<&str>)?;
+                let status_item = MenuItem::with_id(app, "status", "○ 内核已停止", false, None::<&str>)?;
+                let route_item = MenuItem::with_id(app, "route", "待配置", false, None::<&str>)?;
                 let sep1 = PredefinedMenuItem::separator(app)?;
-                let core_item = MenuItem::with_id(app, "toggle_core", "▶ 启动双跳护航", true, None::<&str>)?;
-                let probe_item = MenuItem::with_id(app, "probe_now", "🛡 立即复检出口 IP", true, None::<&str>)?;
-                let mode_rule_item = MenuItem::with_id(app, "mode_rule", "● 智能分流（国内直连）", true, None::<&str>)?;
-                let mode_global_item = MenuItem::with_id(app, "mode_global", "   全局静态", true, None::<&str>)?;
-                let mode_direct_item = MenuItem::with_id(app, "mode_direct", "   直连", true, None::<&str>)?;
-                let mode_submenu = Submenu::with_items(app, "🌐 出站模式", true, &[&mode_rule_item, &mode_global_item, &mode_direct_item])?;
-                let sysproxy_item = MenuItem::with_id(app, "toggle_sysproxy", "○ 系统代理：已关闭", true, None::<&str>)?;
+                let core_item = MenuItem::with_id(app, "toggle_core", "▶  启动双跳护航", true, None::<&str>)?;
+                let sysproxy_item = MenuItem::with_id(app, "toggle_sysproxy", "    系统代理", true, None::<&str>)?;
+                let tun_item = MenuItem::with_id(app, "toggle_tun", "    TUN 虚拟网卡", true, None::<&str>)?;
+                let probe_item = MenuItem::with_id(app, "probe_now", "    立即复检出口 IP", true, None::<&str>)?;
                 let sep2 = PredefinedMenuItem::separator(app)?;
-                let main_item = MenuItem::with_id(app, "main", "🖥 打开 DuoVect 主界面", true, None::<&str>)?;
-                let widget_item = MenuItem::with_id(app, "toggle_widget", "📌 显示贴边小组件", true, None::<&str>)?;
+                let mode_rule_item = MenuItem::with_id(app, "mode_rule", "●  智能分流（国内直连）", true, None::<&str>)?;
+                let mode_global_item = MenuItem::with_id(app, "mode_global", "    全局静态", true, None::<&str>)?;
+                let mode_direct_item = MenuItem::with_id(app, "mode_direct", "    直连", true, None::<&str>)?;
+                let mode_submenu = Submenu::with_items(app, "    出站模式", true, &[&mode_rule_item, &mode_global_item, &mode_direct_item])?;
+                let relay_sep = PredefinedMenuItem::separator(app)?;
+                let relay_auto_item = MenuItem::with_id(app, "tray_relay_auto", "⚡  自动测速并切最快", true, None::<&str>)?;
+                let relay_submenu = Submenu::with_items(app, "    切换中转节点", true, &[&relay_sep, &relay_auto_item])?;
+                let ai_ag_item = MenuItem::with_id(app, "tray_ai_antigravity", "    Antigravity", true, None::<&str>)?;
+                let ai_cl_item = MenuItem::with_id(app, "tray_ai_claude-desktop", "    Claude Desktop", true, None::<&str>)?;
+                let ai_cx_item = MenuItem::with_id(app, "tray_ai_codex-desktop", "    Codex (OpenAI)", true, None::<&str>)?;
+                let ai_dv_item = MenuItem::with_id(app, "tray_ai_devin-desktop", "    Devin", true, None::<&str>)?;
+                let ai_sep = PredefinedMenuItem::separator(app)?;
+                let ai_term_item = MenuItem::with_id(app, "tray_ai_terminal", "    受保护 AI 终端", true, None::<&str>)?;
+                let ai_submenu = Submenu::with_items(
+                    app,
+                    "    AI Cage 快捷启动",
+                    true,
+                    &[&ai_ag_item, &ai_cl_item, &ai_cx_item, &ai_dv_item, &ai_sep, &ai_term_item],
+                )?;
+                let copy_env_item = MenuItem::with_id(app, "copy_proxy_env", "    复制终端代理命令", true, None::<&str>)?;
                 let sep3 = PredefinedMenuItem::separator(app)?;
-                let quit_item = MenuItem::with_id(app, "quit", "⏻ 退出 DuoVect（同步关闭 AI Cage）", true, None::<&str>)?;
+                let main_item = MenuItem::with_id(app, "main", "    打开 DuoVect 主界面", true, None::<&str>)?;
+                let widget_item = MenuItem::with_id(app, "toggle_widget", "    显示贴边小组件", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", "    退出 DuoVect", true, None::<&str>)?;
                 let menu = Menu::with_items(
                     app,
                     &[
@@ -2959,13 +3121,17 @@ pub fn run() {
                         &route_item,
                         &sep1,
                         &core_item,
-                        &probe_item,
-                        &mode_submenu,
                         &sysproxy_item,
+                        &tun_item,
+                        &probe_item,
                         &sep2,
+                        &mode_submenu,
+                        &relay_submenu,
+                        &ai_submenu,
+                        &copy_env_item,
+                        &sep3,
                         &main_item,
                         &widget_item,
-                        &sep3,
                         &quit_item,
                     ],
                 )?;
@@ -3085,13 +3251,132 @@ pub fn run() {
                                 emit_overview(&app_c, &st);
                             });
                         }
+                        "toggle_tun" => {
+                            let app_c = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let (Some(st), Ok(path), Ok(dir)) = (app_c.try_state::<RuntimeState>(), config_file(&app_c), app_data_dir(&app_c)) else { return };
+                                let next_tun = !st.config.lock().unwrap().tun_enabled;
+                                if next_tun && !firewall::is_elevated() {
+                                    {
+                                        let mut c = st.config.lock().unwrap();
+                                        c.tun_enabled = true;
+                                        let _ = store::save(&path, &c);
+                                    }
+                                    st.mihomo.stop();
+                                    st.sysproxy.restore_on_exit();
+                                    if spawn_elevated_self().is_ok() {
+                                        app_c.exit(0);
+                                    }
+                                    return;
+                                }
+                                let cfg = {
+                                    let mut c = st.config.lock().unwrap();
+                                    c.tun_enabled = next_tun;
+                                    let _ = store::save(&path, &c);
+                                    c.clone()
+                                };
+                                if st.mihomo.is_running() {
+                                    let mihomo = Arc::clone(&st.mihomo);
+                                    let c = cfg.clone();
+                                    let _ = tauri::async_runtime::spawn_blocking(move || mihomo.start_or_restart(&c, &dir)).await;
+                                }
+                                sync_watchdog(&st, &cfg);
+                                st.gatekeeper.push_log("info", if next_tun { "已通过托盘开启 TUN 虚拟网卡" } else { "已通过托盘关闭 TUN 虚拟网卡" });
+                                emit_overview(&app_c, &st);
+                            });
+                        }
+                        "copy_proxy_env" => {
+                            if let Some(st) = app.try_state::<RuntimeState>() {
+                                let (dp, cp) = {
+                                    let c = st.config.lock().unwrap();
+                                    (c.daily_port, c.cage_port)
+                                };
+                                #[cfg(windows)]
+                                let cmd_str = format!("$env:HTTP_PROXY='http://127.0.0.1:{dp}'; $env:HTTPS_PROXY='http://127.0.0.1:{dp}'; # Net Cage: 127.0.0.1:{cp}");
+                                #[cfg(not(windows))]
+                                let cmd_str = format!("export HTTP_PROXY=http://127.0.0.1:{dp} HTTPS_PROXY=http://127.0.0.1:{dp} # Net Cage: 127.0.0.1:{cp}");
+                                copy_text_to_clipboard(&cmd_str);
+                                st.gatekeeper.push_log("ok", "已复制终端代理环境变量到剪贴板");
+                            }
+                        }
+                        "tray_relay_auto" => {
+                            let app_c = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let Some(st) = app_c.try_state::<RuntimeState>() else { return };
+                                let _ = auto_refresh_and_pick_fastest(&app_c, &st).await;
+                            });
+                        }
+                        "tray_ai_terminal" => {
+                            let app_c = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let Some(st) = app_c.try_state::<RuntimeState>() else { return };
+                                let cage_port = st.config.lock().unwrap().cage_port;
+                                let gate_open = st.gatekeeper.snapshot().state == "open";
+                                if gate_open {
+                                    let _ = launcher::launch_caged_terminal(cage_port, "Asia/Tokyo");
+                                } else {
+                                    show_main(app_c);
+                                }
+                            });
+                        }
                         "quit" => {
                             if let Some(st) = app.try_state::<RuntimeState>() {
                                 cleanup_on_exit(&st);
                             }
                             app.exit(0);
                         }
-                        _ => (),
+                        other => {
+                            if let Some(idx_str) = other.strip_prefix("tray_relay_") {
+                                if let Ok(idx) = idx_str.parse::<usize>() {
+                                    let chosen = app
+                                        .try_state::<TrayHandles>()
+                                        .and_then(|h| h.0.lock().ok().and_then(|g| g.as_ref().and_then(|t| t.relay_items.get(idx).map(|(_, n)| n.clone()))));
+                                    if let Some(relay_name) = chosen {
+                                        let app_c = app.clone();
+                                        tauri::async_runtime::spawn(async move {
+                                            let (Some(st), Ok(path)) = (app_c.try_state::<RuntimeState>(), config_file(&app_c)) else { return };
+                                            {
+                                                let mut c = st.config.lock().unwrap();
+                                                c.active_relay = Some(relay_name.clone());
+                                                let _ = store::save(&path, &c);
+                                            }
+                                            if st.mihomo.is_running() {
+                                                let _ = st.mihomo.hot_swap_relay(&relay_name, false).await;
+                                            }
+                                            st.gatekeeper.push_log("info", format!("已通过托盘热切中转节点 → {relay_name}"));
+                                            st.gatekeeper.trigger_probe();
+                                            emit_overview(&app_c, &st);
+                                        });
+                                    }
+                                }
+                            } else if let Some(app_id) = other.strip_prefix("tray_ai_") {
+                                let app_id_owned = app_id.to_owned();
+                                let app_c = app.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let Some(st) = app_c.try_state::<RuntimeState>() else { return };
+                                    let gate_open = st.gatekeeper.snapshot().state == "open";
+                                    if !gate_open {
+                                        show_main(app_c);
+                                        return;
+                                    }
+                                    let (target, cage_port) = {
+                                        let c = st.config.lock().unwrap();
+                                        let t = c.caged_apps.iter().find(|a| a.id == app_id_owned).cloned();
+                                        (t, c.cage_port)
+                                    };
+                                    if let (Some(target_app), Ok(dir)) = (target, app_data_dir(&app_c)) {
+                                        if let Ok((tracked, msg)) = tauri::async_runtime::spawn_blocking(move || {
+                                            launcher::launch_caged_app(&target_app, cage_port, &dir, None, false)
+                                        }).await.unwrap_or_else(|_| Err("启动失败".into())) {
+                                            let mut list = st.launched_cage_apps.lock().unwrap();
+                                            list.push(tracked);
+                                            st.gatekeeper.push_log("ok", &msg);
+                                            emit_overview(&app_c, &st);
+                                        }
+                                    }
+                                });
+                            }
+                        }
                     })
                     .build(app)?;
 
@@ -3100,12 +3385,24 @@ pub fn run() {
                     status_item,
                     route_item,
                     core_item,
+                    sysproxy_item,
+                    tun_item,
                     probe_item,
                     mode_submenu,
-                    sysproxy_item,
                     mode_rule_item,
                     mode_global_item,
                     mode_direct_item,
+                    relay_submenu,
+                    relay_items: Vec::new(),
+                    relay_sep,
+                    relay_auto_item,
+                    ai_submenu,
+                    ai_ag_item,
+                    ai_cl_item,
+                    ai_cx_item,
+                    ai_dv_item,
+                    ai_term_item,
+                    copy_env_item,
                     main_item,
                     widget_item,
                     quit_item,
@@ -3115,6 +3412,7 @@ pub fn run() {
                         initial_tray_style.1,
                     )),
                     last_tooltip: "DuoVect · Net Cage".into(),
+                    last_relay_names: Vec::new(),
                 });
                 if let Some(st) = app.try_state::<RuntimeState>() {
                     let cfg_now = st.config.lock().unwrap().clone();
@@ -3234,6 +3532,8 @@ pub fn run() {
             hide_widget,
             get_widget_dock,
             set_widget_dock,
+            set_widget_peek_open,
+            quick_recover_relay,
             snap_widget_after_drag,
             set_widget_expanded,
             relaunch_as_admin,

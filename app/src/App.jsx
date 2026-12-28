@@ -332,6 +332,10 @@ export function App() {
   // Floating widget dock & expand state ("float" | "top" | "right" | "left")
   const [widgetDock, setWidgetDock] = useState("float");
   const [widgetExpanded, setWidgetExpanded] = useState(false);
+  const [widgetPeekOpen, setWidgetPeekOpen] = useState(false);
+  const [widgetIpCopied, setWidgetIpCopied] = useState(false);
+  const [widgetRecovering, setWidgetRecovering] = useState(false);
+  const peekLeaveTimerRef = useRef(null);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -633,12 +637,14 @@ export function App() {
         if (!disposed && info) {
           setWidgetDock(info.dock || "float");
           setWidgetExpanded(Boolean(info.expanded));
+          setWidgetPeekOpen(Boolean(info.peekOpen));
         }
       }).catch(() => {});
       listen("hopway:widget-dock", (e) => {
         if (!disposed && e.payload) {
           setWidgetDock(e.payload.dock || "float");
           setWidgetExpanded(Boolean(e.payload.expanded));
+          setWidgetPeekOpen(Boolean(e.payload.peekOpen));
         }
       }).then((u) => { if (disposed) u(); else unsubs.push(u); });
     }
@@ -938,7 +944,50 @@ export function App() {
   const handleSetWidgetDock = (dock) => {
     setWidgetDock(dock);
     setWidgetExpanded(false);
+    setWidgetPeekOpen(false);
     if (native) void invoke("set_widget_dock", { dock });
+  };
+
+  const handleWidgetPeekEnter = () => {
+    if (widgetDock !== "peek" || widgetExpanded) return;
+    if (peekLeaveTimerRef.current) {
+      clearTimeout(peekLeaveTimerRef.current);
+      peekLeaveTimerRef.current = null;
+    }
+    if (!widgetPeekOpen) {
+      setWidgetPeekOpen(true);
+      if (native) void invoke("set_widget_peek_open", { open: true });
+    }
+  };
+
+  const handleWidgetPeekLeave = (isTrippedNow) => {
+    if (widgetDock !== "peek" || widgetExpanded || isTrippedNow) return;
+    if (peekLeaveTimerRef.current) clearTimeout(peekLeaveTimerRef.current);
+    peekLeaveTimerRef.current = setTimeout(() => {
+      setWidgetPeekOpen(false);
+      if (native) void invoke("set_widget_peek_open", { open: false });
+    }, 260);
+  };
+
+  const handleCopyWidgetIp = (ipText) => {
+    if (!ipText || ipText === "未锁定") return;
+    navigator.clipboard?.writeText(ipText).then(() => {
+      setWidgetIpCopied(true);
+      setTimeout(() => setWidgetIpCopied(false), 1600);
+    }).catch(() => {});
+  };
+
+  const handleQuickRecover = async () => {
+    if (!native || widgetRecovering) return;
+    setWidgetRecovering(true);
+    try {
+      const res = await invoke("quick_recover_relay");
+      if (res && res.store) setOverview(res);
+    } catch {
+      // ignore
+    } finally {
+      setWidgetRecovering(false);
+    }
   };
 
   const activeRelayNode = useMemo(
@@ -969,13 +1018,15 @@ export function App() {
 
   // ===================== MIDNIGHT EMERALD ZERO-NESTING EDGE-DOCKED WIDGET =====================
   if (widgetView) {
-    const isRight = widgetDock === "right";
+    const isPeek = widgetDock === "peek";
+    const isRight = widgetDock === "right" || isPeek;
     const isLeft = widgetDock === "left";
     const isTop = widgetDock === "top";
-    const isSideDock = !widgetExpanded && (isRight || isLeft);
-    const isTopDock = !widgetExpanded && isTop;
     const isOpen = overview.gate.state === "open";
     const isTripped = overview.gate.state === "tripped";
+    const isPeekStrip = !widgetExpanded && isPeek && !widgetPeekOpen && !isTripped;
+    const isSideDock = !widgetExpanded && !isPeekStrip && (isRight || isLeft);
+    const isTopDock = !widgetExpanded && isTop;
     const fmtMiniSpeed = (bps) => {
       const n = Number(bps) || 0;
       if (n < 1024) return "";
@@ -1050,8 +1101,18 @@ export function App() {
         data-theme={resolvedTheme}
         data-seed={seed}
         onContextMenu={onWidgetContext}
+        onMouseEnter={handleWidgetPeekEnter}
+        onMouseLeave={() => handleWidgetPeekLeave(isTripped)}
       >
-        {isSideDock ? (
+        {isPeekStrip ? (
+          <div
+            className={`obs-peek-strip ${gateVis.cls}`}
+            onClick={handleWidgetPeekEnter}
+            title={ipHoverTitle}
+          >
+            <span className="obs-peek-bar" />
+          </div>
+        ) : isSideDock ? (
           <div className={`obs-side-dock ${isRight ? "right" : "left"} ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown} title={ipHoverTitle}>
             {isRight ? (
               <>
@@ -1142,27 +1203,82 @@ export function App() {
                 {liveSpeedShort && <span className="mono obs-exp-speed">↓{liveSpeedShort}</span>}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <button className="obs-text-btn no-drag" onClick={() => native && invoke("probe_now")} title="立即复检出口 IP">复检</button>
-                <button className="obs-text-btn no-drag" onClick={() => native && invoke("show_main")} title="打开主窗口">主界面</button>
-                <button className="obs-text-btn no-drag" onClick={handleToggleWidgetExpanded} title="收起小组件">收起</button>
+                <button className="obs-text-btn no-drag" onClick={() => native && invoke("probe_now")} title={t("widget.probe")}>{t("widget.probe")}</button>
+                <button className="obs-text-btn no-drag" onClick={() => native && invoke("show_main")} title={t("widget.main")}>{t("widget.main")}</button>
+                <button className="obs-text-btn no-drag" onClick={handleToggleWidgetExpanded} title={t("widget.collapse")}>{t("widget.collapse")}</button>
               </div>
             </div>
 
             <div className="obs-exp-ip-row">
-              <div>
-                <div className={`mono obs-exp-ip ${isTripped ? "err" : ""}`}>{isTripped ? "BLOCKED" : pinnedDisplay}</div>
-                <div className="obs-exp-exit-sub">{overview.store.activeExitName || "未配置静态出口"}</div>
+              <div style={{ minWidth: 0 }}>
+                <div
+                  className={`mono obs-exp-ip no-drag ${isTripped ? "err" : ""}`}
+                  style={{ cursor: isTripped ? "default" : "pointer", display: "inline-flex", alignItems: "center", gap: 7 }}
+                  onClick={() => !isTripped && handleCopyWidgetIp(pinnedDisplay)}
+                >
+                  <span>{isTripped ? "BLOCKED" : pinnedDisplay}</span>
+                  {!isTripped && pinnedDisplay !== "未锁定" && (
+                    <span className="obs-copy-badge">{widgetIpCopied ? t("widget.copied") : t("widget.copyIp")}</span>
+                  )}
+                </div>
+                <div className="obs-exp-exit-sub">{overview.store.activeExitName || t("widget.noExit")}</div>
               </div>
-              <span className={`obs-flag-circle exit ${isTripped ? "err" : ""}`} title={overview.store.activeExitName || "静态出口"}>
-                <Flag code={exitFlagCode} />
-              </span>
+              {isTripped ? (
+                <button className="obs-recover-btn no-drag" disabled={widgetRecovering} onClick={() => void handleQuickRecover()}>
+                  {widgetRecovering ? t("widget.recovering") : t("widget.recoverNow")}
+                </button>
+              ) : (
+                <span className={`obs-flag-circle exit ${isTripped ? "err" : ""}`} title={overview.store.activeExitName || t("widget.noExit")}>
+                  <Flag code={exitFlagCode} />
+                </span>
+              )}
+            </div>
+
+            <div className="obs-quick-bar no-drag">
+              <div className="obs-seg-mode">
+                {[
+                  ["rule", t("widget.modeRule")],
+                  ["global", t("widget.modeGlobal")],
+                  ["direct", t("widget.modeDirect")],
+                ].map(([m, label]) => (
+                  <button
+                    key={m}
+                    className={overview.store.dailyMode === m ? "active" : ""}
+                    disabled={busy}
+                    onClick={() => native && runAction(() => invoke("update_settings", { patch: { dailyMode: m } }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                className={`obs-tun-pill ${overview.store.tunEnabled ? "on" : ""}`}
+                disabled={busy}
+                onClick={() => {
+                  if (!native) return;
+                  if (!overview.store.tunEnabled && !overview.isElevated) {
+                    void invoke("relaunch_as_admin", { enableTun: true });
+                  } else {
+                    void runAction(() => invoke("update_settings", { patch: { tunEnabled: !overview.store.tunEnabled } }));
+                  }
+                }}
+              >
+                {overview.store.tunEnabled ? t("widget.tunOn") : t("widget.tunOff")}
+              </button>
+              <button
+                className={`obs-pwr-pill ${overview.core.running ? "stop" : "start"}`}
+                disabled={busy}
+                onClick={() => native && runAction(() => invoke(overview.core.running ? "stop_core" : "start_core"))}
+              >
+                {overview.core.running ? t("widget.stop") : t("widget.start")}
+              </button>
             </div>
 
             <div className="obs-exp-route no-drag">
               <span className="hw-hop-tag h1">H1</span>
               <span className="obs-flag-circle sm hop1"><Flag code={activeRelayNode?.region} /></span>
               <select value={overview.store.activeRelay || ""} onChange={(e) => handleSelectRelay(e.target.value)}>
-                {overview.store.relayNodes.length === 0 && <option value="">请先添加中转订阅</option>}
+                {overview.store.relayNodes.length === 0 && <option value="">{t("widget.noRelay")}</option>}
                 {overview.store.relayNodes.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
               </select>
             </div>
@@ -1174,7 +1290,7 @@ export function App() {
                     key={d.id}
                     className={`obs-ai-chip ${d.lit ? "lit" : ""}`}
                     disabled={busy || !isOpen}
-                    title={isOpen ? `从 AI Cage 打开 ${d.label}` : gateVis.label}
+                    title={isOpen ? `AI Cage · ${d.label}` : gateVis.label}
                     onClick={() => handleLaunchApp(d.id)}
                   >
                     <span className="obs-chip-dot" />
@@ -1182,8 +1298,14 @@ export function App() {
                   </button>
                 ))}
               </div>
-              <div className="obs-dock-mini no-drag" title="停靠边缘">
-                {[["float", "浮"], ["top", "顶"], ["left", "左"], ["right", "右"]].map(([d, label]) => (
+              <div className="obs-dock-mini no-drag">
+                {[
+                  ["peek", t("widget.dockPeek")],
+                  ["float", t("widget.dockFloat")],
+                  ["top", t("widget.dockTop")],
+                  ["left", t("widget.dockLeft")],
+                  ["right", t("widget.dockRight")],
+                ].map(([d, label]) => (
                   <button key={d} className={widgetDock === d ? "active" : ""} onClick={() => handleSetWidgetDock(d)}>{label}</button>
                 ))}
               </div>
