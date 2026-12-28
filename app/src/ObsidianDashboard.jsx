@@ -3,7 +3,11 @@ import {
   IconAlertTriangleFilled,
   IconBolt,
   IconChevronRight,
+  IconCode,
   IconRefresh,
+  IconShieldCheck,
+  IconSparkles,
+  IconTriangle,
 } from "@tabler/icons-react";
 
 const CONTINENTS = [
@@ -18,22 +22,22 @@ const CONTINENTS = [
   [[79, 32], [90, 32], [91, 39], [82, 40], [78, 36]],
 ];
 
-const ORIGIN = { x: 74.2, y: 19.6 };
+const ORIGIN = { x: 69.2, y: 20.6 };
 
 const REGION_COORDS = {
-  JP: { x: 86.8, y: 17.2, label: "TOKYO" },
-  HK: { x: 79.4, y: 23.0, label: "HONG KONG" },
-  TW: { x: 82.0, y: 22.0, label: "TAIWAN" },
-  SG: { x: 76.2, y: 27.9, label: "SINGAPORE" },
-  KR: { x: 83.6, y: 17.6, label: "SEOUL" },
-  US: { x: 18.0, y: 17.5, label: "UNITED STATES" },
+  JP: { x: 87.8, y: 16.4, label: "TOKYO" },
+  HK: { x: 77.6, y: 24.4, label: "HK" },
+  TW: { x: 81.6, y: 22.4, label: "TAIWAN" },
+  SG: { x: 75.4, y: 28.4, label: "SINGAPORE" },
+  KR: { x: 83.4, y: 17.4, label: "SEOUL" },
+  US: { x: 18.0, y: 17.5, label: "US" },
   CA: { x: 20.0, y: 12.2, label: "CANADA" },
   GB: { x: 45.2, y: 12.0, label: "LONDON" },
   DE: { x: 49.4, y: 12.4, label: "FRANKFURT" },
   NL: { x: 47.6, y: 12.0, label: "AMSTERDAM" },
   FR: { x: 46.8, y: 13.8, label: "PARIS" },
   AU: { x: 85.5, y: 36.2, label: "SYDNEY" },
-  CN: { x: 76.5, y: 19.2, label: "CHINA" },
+  CN: { x: 74.0, y: 19.6, label: "CHINA" },
 };
 
 function pointInPoly(px, py, poly) {
@@ -49,8 +53,8 @@ function pointInPoly(px, py, poly) {
 
 const WORLD_DOTS = (() => {
   const dots = [];
-  for (let y = 4; y <= 43; y += 1.45) {
-    for (let x = 4; x <= 95; x += 1.38) {
+  for (let y = 4; y <= 43; y += 0.96) {
+    for (let x = 4; x <= 95; x += 0.96) {
       if (CONTINENTS.some((poly) => pointInPoly(x, y, poly))) {
         dots.push([Number(x.toFixed(2)), Number(y.toFixed(2))]);
       }
@@ -129,11 +133,11 @@ export function ObsidianDashboard({
   const { arc1, arc2, m2x, m2y } = useMemo(() => {
     const dist1 = Math.hypot(h1.x - ORIGIN.x, h1.y - ORIGIN.y);
     const mid1x = (ORIGIN.x + h1.x) / 2;
-    const mid1y = Math.min(ORIGIN.y, h1.y) - Math.min(14, Math.max(5.5, dist1 * 0.28));
+    const mid1y = Math.min(ORIGIN.y, h1.y) - Math.min(13, Math.max(6.4, dist1 * 0.36));
 
     const dist2 = Math.hypot(h2.x - h1.x, h2.y - h1.y);
     const mid2x = (h1.x + h2.x) / 2;
-    const mid2y = Math.min(h1.y, h2.y) - Math.min(15, Math.max(7.2, dist2 * 0.28));
+    const mid2y = Math.min(h1.y, h2.y) - Math.min(14, Math.max(7.6, dist2 * 0.34));
 
     return {
       arc1: `M ${ORIGIN.x} ${ORIGIN.y} Q ${mid1x.toFixed(2)} ${mid1y.toFixed(2)} ${h1.x} ${h1.y}`,
@@ -147,24 +151,31 @@ export function ObsidianDashboard({
     return WORLD_DOTS.map(([x, y]) => {
       const d1 = Math.hypot(x - h1.x, y - h1.y);
       const d2 = Math.hypot(x - h2.x, y - h2.y);
-      const role = d2 < 4.6 ? "h2" : d1 < 3.4 ? "h1" : "base";
+      const role = d2 < 3.6 ? "h2" : d1 < 2.6 ? "h1" : "base";
       return { x, y, role };
     });
   }, [h1.x, h1.y, h2.x, h2.y]);
 
-  // Compact 22-bar mirrored waveform from the latest traffic samples
+  // Smooth 26-bar mirrored waveform from latest traffic samples with breathing floor
   const waveBars = useMemo(() => {
-    const slice = waveform.slice(-22);
-    let peak = 64 * 1024;
+    const slice = waveform.slice(-26);
+    let peak = 32 * 1024;
     for (const pt of slice) {
       if (pt.dl > peak) peak = pt.dl;
       if (pt.ul > peak) peak = pt.ul;
     }
-    return slice.map((pt) => ({
-      dlH: isTripped || !overview.core.running ? 1.8 : Math.max(2, Math.min(14, Math.pow((pt.dl || 0) / peak, 0.55) * 14)),
-      ulH: isTripped || !overview.core.running ? 1.4 : Math.max(1.5, Math.min(9, Math.pow((pt.ul || 0) / peak, 0.55) * 9)),
-      active: !isTripped && overview.core.running && (pt.dl > 0 || pt.ul > 0),
-    }));
+    return slice.map((pt, idx) => {
+      const runningOk = !isTripped && overview.core.running;
+      const idleFloorDl = runningOk ? 3 + ((idx * 5) % 4) * 0.85 : 1.6;
+      const idleFloorUl = runningOk ? 2 + ((idx * 3) % 3) * 0.65 : 1.2;
+      const dlNorm = Math.pow((pt.dl || 0) / peak, 0.48) * 15;
+      const ulNorm = Math.pow((pt.ul || 0) / peak, 0.48) * 9.5;
+      return {
+        dlH: runningOk ? Math.max(idleFloorDl, Math.min(16, dlNorm)) : 1.6,
+        ulH: runningOk ? Math.max(idleFloorUl, Math.min(10, ulNorm)) : 1.2,
+        active: runningOk && (pt.dl > 0 || pt.ul > 0),
+      };
+    });
   }, [waveform, isTripped, overview.core.running]);
 
   const primarySub = useMemo(() => {
@@ -189,19 +200,18 @@ export function ObsidianDashboard({
 
   return (
     <div className={`hw-open-dash ${!overview.core.running ? "stopped" : isTripped ? "tripped" : ""}`}>
-      {/* Minimal Borderless Top Strip */}
+      {/* Minimal Borderless Top Strip (Zero duplicate IP) */}
       <div className="hw-open-topbar">
         <button className="hw-route-inline" onClick={() => onNavigate("logs")} title="点击查看实时运行日志">
-          <span className={`hw-dot ${isTripped ? "err" : isOpen ? "ok" : "amber"}`} />
-          <span>本机</span>
-          <span className="hw-sep-arrow">→</span>
+          <span className={`hw-dot ${!overview.core.running ? "" : isTripped ? "err" : isOpen ? "ok" : "amber"}`} />
+          <span>{!overview.core.running ? "护航已停止" : isTripped ? "出口已熔断" : isVerifying ? "校验链路中" : "双跳已锁死"}</span>
+          <span className="hw-sep-arrow">·</span>
           <span className="hw-hop1-txt">
-            <Flag code={activeRelayNode?.region} /> {relayCode}
-            {activeDelay > 0 ? ` (${activeDelay}ms)` : ""}
+            <Flag code={activeRelayNode?.region} /> {relayCode} 中转
           </span>
           <span className="hw-sep-arrow">→</span>
-          <span className={`mono ${isTripped ? "hw-err-txt" : "hw-hop2-txt"}`}>
-            {isTripped ? "BLOCKED" : pinnedDisplay}
+          <span className={isTripped ? "hw-err-txt" : "hw-hop2-txt"}>
+            {isTripped ? "BLOCKED" : `${h2.label} 静态`}
           </span>
         </button>
 
@@ -277,8 +287,8 @@ export function ObsidianDashboard({
         <div className="hw-map-layer" aria-hidden="true">
           <svg viewBox="0 0 100 46" preserveAspectRatio="xMidYMid meet" className="hw-map-svg">
             <defs>
-              <filter id="hwGlowSoft" x="-40%" y="-40%" width="180%" height="180%">
-                <feGaussianBlur stdDeviation="0.9" result="b" />
+              <filter id="hwGlowSoft" x="-50%" y="-50%" width="200%" height="200%">
+                <feGaussianBlur stdDeviation="0.65" result="b" />
                 <feMerge>
                   <feMergeNode in="b" />
                   <feMergeNode in="SourceGraphic" />
@@ -291,7 +301,7 @@ export function ObsidianDashboard({
                 key={idx}
                 cx={d.x}
                 cy={d.y}
-                r={d.role === "h2" ? 0.56 : d.role === "h1" ? 0.48 : 0.35}
+                r={d.role === "h2" ? 0.25 : d.role === "h1" ? 0.23 : 0.19}
                 className={
                   d.role === "h2"
                     ? isTripped ? "hw-dot-h2 err" : "hw-dot-h2"
@@ -309,60 +319,75 @@ export function ObsidianDashboard({
             {/* Live Jumping Energy Packets */}
             {overview.core.running && (
               <>
-                <circle r="1.08" className="hw-packet-1" filter="url(#hwGlowSoft)">
+                <circle r="0.62" className="hw-packet-1" filter="url(#hwGlowSoft)">
                   <animateMotion dur="2.1s" repeatCount="indefinite" path={arc1} />
                 </circle>
                 {!isTripped ? (
-                  <circle r="1.22" className="hw-packet-2" filter="url(#hwGlowSoft)">
+                  <circle r="0.72" className="hw-packet-2" filter="url(#hwGlowSoft)">
                     <animateMotion dur="1.7s" begin="0.55s" repeatCount="indefinite" path={arc2} />
                   </circle>
                 ) : (
-                  <g transform={`translate(${m2x.toFixed(2)}, ${(m2y + 2.5).toFixed(2)})`}>
-                    <circle r="2.1" className="hw-cut-bg" strokeWidth="0.45" />
-                    <path d="M -0.8 -0.8 L 0.8 0.8 M 0.8 -0.8 L -0.8 0.8" className="hw-cut-x" strokeWidth="0.45" strokeLinecap="round" />
+                  <g transform={`translate(${m2x.toFixed(2)}, ${(m2y + 2.2).toFixed(2)})`}>
+                    <circle r="1.7" className="hw-cut-bg" strokeWidth="0.35" />
+                    <path d="M -0.65 -0.65 L 0.65 0.65 M 0.65 -0.65 L -0.65 0.65" className="hw-cut-x" strokeWidth="0.38" strokeLinecap="round" />
                   </g>
                 )}
               </>
             )}
 
-            {/* Origin -> Hop 1 -> Hop 2 Beacons */}
-            <circle cx={ORIGIN.x} cy={ORIGIN.y} r="0.82" className="hw-origin-dot" />
-            {overview.core.running && <circle cx={h1.x} cy={h1.y} r="2.2" fill="none" strokeWidth="0.32" className="hw-ring-h1" />}
-            <circle cx={h1.x} cy={h1.y} r="1.02" className="hw-beacon-h1" stroke="#ffffff" strokeWidth="0.28" />
+            {/* Origin -> Hop 1 -> Hop 2 Precision Radar Beacons */}
+            <circle cx={ORIGIN.x} cy={ORIGIN.y} r="1.05" fill="none" strokeWidth="0.16" className="hw-origin-ring" />
+            <circle cx={ORIGIN.x} cy={ORIGIN.y} r="0.46" className="hw-origin-dot" />
+            <text x={ORIGIN.x} y={ORIGIN.y + 2.55} textAnchor="middle" className="hw-map-tag muted">LOCAL</text>
 
+            <circle cx={h1.x} cy={h1.y} r="1.7" fill="none" strokeWidth="0.16" className="hw-static-ring-h1" />
+            {overview.core.running && <circle cx={h1.x} cy={h1.y} r="1.8" fill="none" strokeWidth="0.22" className="hw-ring-h1" />}
+            <circle cx={h1.x} cy={h1.y} r="0.62" className="hw-beacon-h1" filter="url(#hwGlowSoft)" />
+            <text x={h1.x} y={h1.y + 3.25} textAnchor="middle" className="hw-map-tag h1">H1 · {relayCode}</text>
+
+            <circle cx={h2.x} cy={h2.y} r="2.2" fill="none" strokeWidth="0.18" className={`hw-static-ring-h2 ${isTripped ? "err" : ""}`} />
             {overview.core.running && (
               <>
-                <circle cx={h2.x} cy={h2.y} r="3.0" fill="none" strokeWidth="0.36" className={`hw-ring-h2 ${isTripped ? "err" : ""}`} />
-                <circle cx={h2.x} cy={h2.y} r="3.0" fill="none" strokeWidth="0.3" className={`hw-ring-h2 delay ${isTripped ? "err" : ""}`} />
+                <circle cx={h2.x} cy={h2.y} r="2.4" fill="none" strokeWidth="0.24" className={`hw-ring-h2 ${isTripped ? "err" : ""}`} />
+                <circle cx={h2.x} cy={h2.y} r="2.4" fill="none" strokeWidth="0.2" className={`hw-ring-h2 delay ${isTripped ? "err" : ""}`} />
               </>
             )}
-            <circle cx={h2.x} cy={h2.y} r="1.32" className={`hw-beacon-h2 ${isTripped ? "err" : ""}`} stroke="#ffffff" strokeWidth="0.36" />
+            <circle cx={h2.x} cy={h2.y} r="0.76" className={`hw-beacon-h2 ${isTripped ? "err" : ""}`} filter="url(#hwGlowSoft)" />
+            <text x={h2.x} y={h2.y - 3.0} textAnchor="middle" className={`hw-map-tag h2 ${isTripped ? "err" : ""}`}>H2 · {h2.label}</text>
           </svg>
         </div>
+
+        <div className="hw-hud-vignette" aria-hidden="true" />
 
         {/* Pure Typographic HUD Floating Directly on Open Canvas */}
         <div className="hw-hud-top">
           <div className="hw-ip-naked">
             <div className="hw-ip-meta">
-              <span className={`hw-dot ${!overview.core.running ? "" : isTripped ? "err" : isOpen ? "ok" : "amber"}`} />
               <Flag code={exitFlagCode} />
-              <span>
+              <span>{overview.store.activeExitName || "未配置静态出口"}</span>
+              <span className={`hw-lock-chip ${!overview.core.running ? "stopped" : isTripped ? "err" : isOpen ? "ok" : "amber"}`}>
                 {!overview.core.running
-                  ? `${overview.store.activeExitName || "静态出口"} · 已停止护航`
+                  ? "已停止护航"
                   : isTripped
-                    ? "Fail-Closed 已熔断"
+                    ? "已熔断"
                     : isVerifying
-                      ? "正在校验静态出口..."
-                      : `${overview.store.activeExitName || "未配置静态出口"} · 出口已锁定`}
+                      ? "校验中..."
+                      : "出口已锁定"}
               </span>
             </div>
             <div className={`hw-ip-val mono ${isTripped ? "err" : ""}`}>
               {isTripped ? "BLOCKED" : pinnedDisplay}
             </div>
             <div className="hw-ip-sub mono">
-              <span className="hw-hop1-txt">延迟 {activeDelay > 0 ? `${activeDelay} ms` : "—"}</span>
-              <span>活跃 {activeConns} 条</span>
-              <span>本次 {fmtBytesCompact(traffic.totalBytes)}</span>
+              {activeDelay > 0 && (
+                <>
+                  <span className="hw-kpi-item">延迟 <strong className="ok">{activeDelay} ms</strong></span>
+                  <span className="hw-kpi-div" />
+                </>
+              )}
+              <span className="hw-kpi-item">活跃 <strong>{activeConns} 条</strong></span>
+              <span className="hw-kpi-div" />
+              <span className="hw-kpi-item">本次 <strong>{fmtBytesCompact(traffic.totalBytes)}</strong></span>
             </div>
           </div>
 
@@ -377,11 +402,11 @@ export function ObsidianDashboard({
                 <span className="hw-speed-v ul mono">{ulText}</span>
               </div>
             </div>
-            <svg viewBox="0 0 110 26" className="hw-mini-wave" preserveAspectRatio="none">
+            <svg viewBox="0 0 130 30" className="hw-mini-wave" preserveAspectRatio="none">
               {waveBars.map((b, i) => (
                 <g key={i}>
-                  <rect x={i * 5} y={16 - b.dlH} width="2.4" height={b.dlH} rx="1.2" className={b.active ? "hw-wbar-dl on" : "hw-wbar-dl"} />
-                  <rect x={i * 5} y={18} width="2.4" height={b.ulH} rx="1.2" className={b.active ? "hw-wbar-ul on" : "hw-wbar-ul"} />
+                  <rect x={i * 5} y={17 - b.dlH} width="2.3" height={b.dlH} rx="1.15" className={b.active ? "hw-wbar-dl on" : "hw-wbar-dl"} />
+                  <rect x={i * 5} y={19} width="2.3" height={b.ulH} rx="1.15" className={b.active ? "hw-wbar-ul on" : "hw-wbar-ul"} />
                 </g>
               ))}
             </svg>
@@ -451,11 +476,11 @@ export function ObsidianDashboard({
             ) : (
               <>
                 <button
-                  className={`hw-ai-flat-btn ${!isOpen ? "locked" : ""}`}
+                  className={`hw-ai-flat-btn primary ${!isOpen ? "locked" : ""}`}
                   disabled={busy || !isOpen}
                   onClick={() => onLaunchApp("claude-desktop")}
                 >
-                  <span className="hw-ai-badge" style={{ background: "rgba(217,119,87,0.18)", color: "#e58969" }}>CL</span>
+                  <span className="hw-ai-badge primary"><IconSparkles size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Claude</div>
                     <div className="hw-ai-flat-sub">{!isOpen ? "已阻断" : claudeLaunched ? "运行中" : "Tokyo TZ"}</div>
@@ -467,7 +492,7 @@ export function ObsidianDashboard({
                   disabled={busy || !isOpen}
                   onClick={() => onLaunchApp("antigravity")}
                 >
-                  <span className="hw-ai-badge" style={{ background: "rgba(56,217,245,0.16)", color: "var(--hw-accent)" }}>AG</span>
+                  <span className="hw-ai-badge"><IconTriangle size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Antigravity</div>
                     <div className="hw-ai-flat-sub">{!isOpen ? "已阻断" : "TUN 接管"}</div>
@@ -479,7 +504,7 @@ export function ObsidianDashboard({
                   disabled={busy || !isOpen}
                   onClick={() => onLaunchApp("codex-desktop")}
                 >
-                  <span className="hw-ai-badge" style={{ background: "rgba(46,229,157,0.16)", color: "var(--hw-hop2)" }}>CX</span>
+                  <span className="hw-ai-badge"><IconCode size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Codex</div>
                     <div className="hw-ai-flat-sub">{!isOpen ? "已阻断" : "出口锁定"}</div>
@@ -491,7 +516,7 @@ export function ObsidianDashboard({
                   disabled={busy}
                   onClick={() => onLaunchApp("clean-browser", "https://ip.net.coffee/claude/")}
                 >
-                  <span className="hw-ai-badge" style={{ background: "rgba(167,139,250,0.18)", color: "#b69cff" }}>IP</span>
+                  <span className="hw-ai-badge"><IconShieldCheck size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">纯净复测</div>
                     <div className="hw-ai-flat-sub">ip.net.coffee</div>
@@ -505,13 +530,14 @@ export function ObsidianDashboard({
         {/* Col 2: Two-Hop Flat Rows */}
         <div className="hw-console-col">
           <div className="hw-col-head">
-            <span>双跳链路（切换同步更新地图跃迁）</span>
+            <span>双跳链路</span>
             <button className="hw-col-link" onClick={() => onNavigate("proxies", "relay")}>
               节点池 <IconChevronRight size={12} />
             </button>
           </div>
 
           <div className="hw-hop-flat-list">
+            <span className="hw-hop-connector" aria-hidden="true" />
             <div className="hw-hop-flat-row">
               <span className="hw-hop-tag h1">H1</span>
               <select
@@ -547,7 +573,7 @@ export function ObsidianDashboard({
         {/* Col 3: Mode Tabs + Slim Quota Line */}
         <div className="hw-console-col">
           <div className="hw-col-head">
-            <span>分流模式与订阅余量</span>
+            <span>{quotaInfo ? "分流与余量" : "分流与节点"}</span>
             <button className="hw-col-link" onClick={() => onNavigate("profiles")}>
               管理 <IconChevronRight size={12} />
             </button>
