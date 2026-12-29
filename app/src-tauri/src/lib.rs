@@ -56,6 +56,7 @@ struct RelayFailoverState {
     failed: Vec<(String, std::time::Instant)>,
     outage_attempts: u32,
     last_sub_refresh: Option<std::time::Instant>,
+    was_tripped: bool,
 }
 
 impl Default for RelayFailoverState {
@@ -66,6 +67,7 @@ impl Default for RelayFailoverState {
             failed: Vec::new(),
             outage_attempts: 0,
             last_sub_refresh: None,
+            was_tripped: false,
         }
     }
 }
@@ -88,10 +90,6 @@ struct TrayInner {
     relay_sep: PredefinedMenuItem<tauri::Wry>,
     relay_auto_item: MenuItem<tauri::Wry>,
     ai_submenu: Submenu<tauri::Wry>,
-    ai_ag_item: MenuItem<tauri::Wry>,
-    ai_cl_item: MenuItem<tauri::Wry>,
-    ai_cx_item: MenuItem<tauri::Wry>,
-    ai_dv_item: MenuItem<tauri::Wry>,
     ai_term_item: MenuItem<tauri::Wry>,
     copy_env_item: MenuItem<tauri::Wry>,
     main_item: MenuItem<tauri::Wry>,
@@ -250,7 +248,8 @@ fn on_gate_snapshot(app: &tauri::AppHandle, snap: &gatekeeper::GatekeeperSnapsho
     if snap.state == "open" {
         let had_outage = {
             let mut fo = st.relay_failover.lock().unwrap();
-            let was = fo.outage_attempts > 0 || !fo.failed.is_empty();
+            let was = fo.was_tripped || fo.outage_attempts > 0 || !fo.failed.is_empty();
+            fo.was_tripped = false;
             fo.failed.clear();
             fo.outage_attempts = 0;
             was
@@ -293,6 +292,39 @@ fn on_gate_snapshot(app: &tauri::AppHandle, snap: &gatekeeper::GatekeeperSnapsho
     }
     if snap.state != "tripped" {
         return;
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Some(ws) = app.try_state::<WidgetDockState>() {
+        let need_open = {
+            let g = ws.0.lock().unwrap();
+            g.dock == "peek" && !g.expanded && !g.peek_open
+        };
+        if need_open {
+            apply_widget_geometry(app, "peek", false, false, true);
+        }
+    }
+    {
+        let first_trip = {
+            let mut fo = st.relay_failover.lock().unwrap();
+            if fo.was_tripped {
+                false
+            } else {
+                fo.was_tripped = true;
+                true
+            }
+        };
+        if first_trip {
+            let cur_relay = st.config.lock().unwrap().active_relay.clone();
+            let reason_txt = snap.trip_reason.as_deref().unwrap_or("出口校验异常");
+            st.failover_log.record(
+                "gatekeeper_trip",
+                false,
+                cur_relay,
+                None,
+                None,
+                format!("Net Cage 触发熔断拦截：{reason_txt}"),
+            );
+        }
     }
     let reason = snap.trip_reason.as_deref().unwrap_or("");
     if !reason.contains("链路中断") {
@@ -1412,6 +1444,7 @@ async fn update_settings(
             if cfg.tun_enabled != tun {
                 cfg.tun_enabled = tun;
                 need_restart = true;
+                diagnostics::invalidate_tun_check_cache();
             }
         }
         if let Some(fb) = patch.fallback_enabled {
@@ -1552,6 +1585,7 @@ async fn start_core(app: tauri::AppHandle, state: State<'_, RuntimeState>) -> Re
     if cfg.system_proxy_enabled {
         let _ = state.sysproxy.set_enabled(true, cfg.daily_port);
     }
+    diagnostics::invalidate_tun_check_cache();
     let tun_note = if cfg.tun_enabled && firewall::is_elevated() { " + TUN 虚拟网卡" } else { "" };
     state.gatekeeper.push_log("ok", format!("内置 Mihomo 启动成功{tun_note}（日常 :{} / Net Cage 上游 :{}）", cfg.daily_port, cfg.mihomo_cage_port));
     sync_watchdog(&state, &cfg);
@@ -1562,6 +1596,7 @@ async fn start_core(app: tauri::AppHandle, state: State<'_, RuntimeState>) -> Re
 #[tauri::command]
 async fn stop_core(app: tauri::AppHandle, state: State<'_, RuntimeState>) -> Result<AppOverview, String> {
     state.mihomo.stop();
+    diagnostics::invalidate_tun_check_cache();
     let cfg = state.config.lock().unwrap().clone();
     // Cleanly restore & clear any stale system proxy pointing at dead daily_port, and flush TUN Fake-IP DNS cache.
     state.sysproxy.restore_on_exit();
@@ -1932,9 +1967,9 @@ async fn launch_android_ai_app(
 }
 
 #[tauri::command]
-async fn launch_caged(
-    app: tauri::AppHandle,
-    state: State<'_, RuntimeState>,
+async fn launch_or_focus_caged_inner(
+    app: &tauri::AppHandle,
+    state: &RuntimeState,
     app_id: String,
     url: Option<String>,
     force_takeover: Option<bool>,
@@ -1943,17 +1978,17 @@ async fn launch_caged(
     if !state.mihomo.is_running() {
         let msg = "环境预检未通过：内置 Mihomo 内核未运行，请先启动核心".to_string();
         state.gatekeeper.push_log("err", &msg);
-        emit_overview(&app, &state);
+        emit_overview(app, state);
         return Err(msg);
     }
     // Pre-flight check #2: Net Cage Gatekeeper must be verified & open (pinned static IP)
     if !state.gatekeeper.is_open() {
         let msg = "环境预检未通过：Net Cage 当前未处于「出口锁定放行」状态，严禁未校验出口放行！".to_string();
         state.gatekeeper.push_log("err", &msg);
-        emit_overview(&app, &state);
+        emit_overview(app, state);
         return Err(msg);
     }
-    let dir = app_data_dir(&app)?;
+    let dir = app_data_dir(app)?;
     let observed_cc = state.gatekeeper.snapshot().observed_country;
     let (target_app, cage_port) = {
         let cfg = state.config.lock().unwrap();
@@ -1987,7 +2022,7 @@ async fn launch_caged(
             launcher::focus_or_wake_caged_app(&app_clone, pid, cage_port);
         })
         .await;
-        emit_overview(&app, &state);
+        emit_overview(app, state);
         return Ok(format!("「{}」已在 AI Cage 保护下运行，已为你唤起窗口", target_app.name));
     }
 
@@ -2007,7 +2042,7 @@ async fn launch_caged(
         } else {
             let err_msg = format!("「{}」启动后立即退出，未能打开窗口", target_app.name);
             state.gatekeeper.push_log("err", &err_msg);
-            emit_overview(&app, &state);
+            emit_overview(app, state);
             return Err(err_msg);
         }
     }
@@ -2021,8 +2056,19 @@ async fn launch_caged(
         tracked.push(process);
     }
     state.gatekeeper.push_log("ok", &msg);
-    emit_overview(&app, &state);
+    emit_overview(app, state);
     Ok(msg)
+}
+
+#[tauri::command]
+async fn launch_caged(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+    app_id: String,
+    url: Option<String>,
+    force_takeover: Option<bool>,
+) -> Result<String, String> {
+    launch_or_focus_caged_inner(&app, &state, app_id, url, force_takeover).await
 }
 
 #[tauri::command]
@@ -2174,6 +2220,28 @@ fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool) -> (f64, f64
     }
 }
 
+#[cfg(not(target_os = "android"))]
+fn resolve_snapped_dock<'a>(
+    cur_dock: &'a str,
+    d_top: i32,
+    d_left: i32,
+    d_right: i32,
+    snap_dist: i32,
+    unsnap_dist: i32,
+) -> &'a str {
+    if d_right <= snap_dist && d_right <= d_top && d_right <= d_left {
+        if cur_dock == "peek" { "peek" } else { "right" }
+    } else if d_left <= snap_dist && d_left <= d_top {
+        "left"
+    } else if d_top <= snap_dist {
+        "top"
+    } else if cur_dock != "float" && d_top > unsnap_dist && d_right > unsnap_dist && d_left > unsnap_dist {
+        "float"
+    } else {
+        cur_dock
+    }
+}
+
 fn evaluate_widget_snap(app: &tauri::AppHandle) {
     #[cfg(target_os = "android")]
     {
@@ -2183,9 +2251,9 @@ fn evaluate_widget_snap(app: &tauri::AppHandle) {
     #[cfg(not(target_os = "android"))]
     {
     let Some(ws) = app.try_state::<WidgetDockState>() else { return };
-    let (cur_dock, expanded) = {
+    let (cur_dock, expanded, peek_open) = {
         let g = ws.0.lock().unwrap();
-        (g.dock.clone(), g.expanded)
+        (g.dock.clone(), g.expanded, g.peek_open)
     };
     if expanded { return; }
     let Some(w) = app.get_webview_window("widget") else { return };
@@ -2200,20 +2268,10 @@ fn evaluate_widget_snap(app: &tauri::AppHandle) {
     let d_left = pos.x - work.position.x;
     let d_right = (work.position.x + work.size.width as i32) - (pos.x + size.width as i32);
 
-    let next_dock = if d_right <= snap_dist && d_right <= d_top && d_right <= d_left {
-        "right"
-    } else if d_left <= snap_dist && d_left <= d_top {
-        "left"
-    } else if d_top <= snap_dist {
-        "top"
-    } else if cur_dock != "float" && d_top > unsnap_dist && d_right > unsnap_dist && d_left > unsnap_dist {
-        "float"
-    } else {
-        cur_dock.as_str()
-    };
+    let next_dock = resolve_snapped_dock(&cur_dock, d_top, d_left, d_right, snap_dist, unsnap_dist);
 
     if next_dock != cur_dock || next_dock != "float" {
-        apply_widget_geometry(app, next_dock, false, false, false);
+        apply_widget_geometry(app, next_dock, false, false, if next_dock == "peek" { peek_open } else { false });
     }
     }
 }
@@ -2768,7 +2826,10 @@ pub fn run() {
             let seeded_from_bundle = store::seed_bundled_config_from_dir(&data_dir, &data_dir, &cfg_path)
                 || store::seed_bundled_config(&data_dir, &cfg_path);
             #[cfg(not(target_os = "android"))]
-            sysproxy::refresh_launch_at_login_path_if_enabled();
+            {
+                sysproxy::refresh_launch_at_login_path_if_enabled();
+                sysproxy::refresh_elevated_task_path_if_enabled(firewall::is_elevated());
+            }
             let initial_cfg = store::load(&cfg_path).unwrap_or_default();
 
             // If user enabled TUN mode previously, auto-request elevation on launch so TUN virtual NIC
@@ -3181,6 +3242,7 @@ pub fn run() {
                                 if st.mihomo.is_running() {
                                     let mihomo = Arc::clone(&st.mihomo);
                                     let _ = tauri::async_runtime::spawn_blocking(move || mihomo.stop()).await;
+                                    diagnostics::invalidate_tun_check_cache();
                                     let cfg = st.config.lock().unwrap().clone();
                                     st.sysproxy.restore_on_exit();
                                     st.sysproxy.disable_if_pointing_to(cfg.daily_port);
@@ -3200,6 +3262,7 @@ pub fn run() {
                                         if cfg.system_proxy_enabled {
                                             let _ = st.sysproxy.set_enabled(true, cfg.daily_port);
                                         }
+                                        diagnostics::invalidate_tun_check_cache();
                                         sync_watchdog(&st, &cfg);
                                         st.gatekeeper.push_log("ok", "已通过托盘菜单启动内置 Mihomo 内核");
                                         emit_overview(&app_c, &st);
@@ -3241,6 +3304,7 @@ pub fn run() {
                                     let _ = store::save(&path, &c);
                                     c.clone()
                                 };
+                                diagnostics::invalidate_tun_check_cache();
                                 if st.mihomo.is_running() {
                                     let mihomo = Arc::clone(&st.mihomo);
                                     let c = cfg.clone();
@@ -3275,6 +3339,7 @@ pub fn run() {
                                     let _ = store::save(&path, &c);
                                     c.clone()
                                 };
+                                diagnostics::invalidate_tun_check_cache();
                                 if st.mihomo.is_running() {
                                     let mihomo = Arc::clone(&st.mihomo);
                                     let c = cfg.clone();
@@ -3354,26 +3419,11 @@ pub fn run() {
                                 let app_c = app.clone();
                                 tauri::async_runtime::spawn(async move {
                                     let Some(st) = app_c.try_state::<RuntimeState>() else { return };
-                                    let gate_open = st.gatekeeper.snapshot().state == "open";
-                                    if !gate_open {
+                                    if !st.gatekeeper.is_open() {
                                         show_main(app_c);
                                         return;
                                     }
-                                    let (target, cage_port) = {
-                                        let c = st.config.lock().unwrap();
-                                        let t = c.caged_apps.iter().find(|a| a.id == app_id_owned).cloned();
-                                        (t, c.cage_port)
-                                    };
-                                    if let (Some(target_app), Ok(dir)) = (target, app_data_dir(&app_c)) {
-                                        if let Ok((tracked, msg)) = tauri::async_runtime::spawn_blocking(move || {
-                                            launcher::launch_caged_app(&target_app, cage_port, &dir, None, false)
-                                        }).await.unwrap_or_else(|_| Err("启动失败".into())) {
-                                            let mut list = st.launched_cage_apps.lock().unwrap();
-                                            list.push(tracked);
-                                            st.gatekeeper.push_log("ok", &msg);
-                                            emit_overview(&app_c, &st);
-                                        }
-                                    }
+                                    let _ = launch_or_focus_caged_inner(&app_c, &st, app_id_owned, None, None).await;
                                 });
                             }
                         }
@@ -3397,10 +3447,6 @@ pub fn run() {
                     relay_sep,
                     relay_auto_item,
                     ai_submenu,
-                    ai_ag_item,
-                    ai_cl_item,
-                    ai_cx_item,
-                    ai_dv_item,
                     ai_term_item,
                     copy_env_item,
                     main_item,
@@ -3555,4 +3601,24 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::resolve_snapped_dock;
+
+    #[test]
+    fn resolve_snapped_dock_preserves_peek_mode() {
+        // Stays in peek when snapped to right edge
+        assert_eq!(resolve_snapped_dock("peek", 200, 800, 0, 72, 84), "peek");
+        // Switches to right normally when not in peek
+        assert_eq!(resolve_snapped_dock("float", 200, 800, 0, 72, 84), "right");
+        // Switches to left or top if dragged to those edges
+        assert_eq!(resolve_snapped_dock("peek", 200, 10, 800, 72, 84), "left");
+        assert_eq!(resolve_snapped_dock("peek", 12, 400, 400, 72, 84), "top");
+        // Unsnaps to float when pulled past unsnap distance
+        assert_eq!(resolve_snapped_dock("peek", 200, 300, 300, 72, 84), "float");
+        // Keeps current dock in deadzone between snap and unsnap
+        assert_eq!(resolve_snapped_dock("peek", 200, 300, 78, 72, 84), "peek");
+    }
 }

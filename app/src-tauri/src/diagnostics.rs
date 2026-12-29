@@ -227,7 +227,38 @@ fn hide_cmd(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+fn tun_check_cache() -> &'static Mutex<Option<(Instant, TunCheckResult)>> {
+    use std::sync::OnceLock;
+    static TUN_CHECK_CACHE: OnceLock<Mutex<Option<(Instant, TunCheckResult)>>> = OnceLock::new();
+    TUN_CHECK_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn invalidate_tun_check_cache() {
+    if let Ok(mut g) = tun_check_cache().lock() {
+        *g = None;
+    }
+}
+
 pub fn check_tun_effective(cfg: &HopWayConfig, core_running: bool) -> TunCheckResult {
+    if !cfg.tun_enabled || !core_running {
+        return check_tun_effective_uncached(cfg, core_running);
+    }
+    let cache = tun_check_cache();
+    if let Ok(g) = cache.lock() {
+        if let Some((at, ref res)) = *g {
+            if at.elapsed() < std::time::Duration::from_secs(8) {
+                return res.clone();
+            }
+        }
+    }
+    let fresh = check_tun_effective_uncached(cfg, core_running);
+    if let Ok(mut g) = cache.lock() {
+        *g = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
+pub fn check_tun_effective_uncached(cfg: &HopWayConfig, core_running: bool) -> TunCheckResult {
     if !cfg.tun_enabled {
         return TunCheckResult {
             enabled_in_config: false,
@@ -726,7 +757,10 @@ pub fn run_ai_leak_audit(
     gate_open: bool,
     gate_exit_ip: Option<String>,
 ) -> AuditReport {
-    let tun = check_tun_effective(cfg, core_running);
+    let tun = check_tun_effective_uncached(cfg, core_running);
+    if let Ok(mut g) = tun_check_cache().lock() {
+        *g = Some((Instant::now(), tun.clone()));
+    }
     let proxy_port = if core_running { Some(cfg.daily_port) } else { None };
     let cage_port = if core_running && gate_open { Some(cfg.cage_port) } else { proxy_port };
     let pinned = cfg.effective_pinned_ip();

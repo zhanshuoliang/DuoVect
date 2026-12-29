@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-macos-${{ startsWith(github.ref, 'refs/tags/v') && github.ref || github.workflow }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 jobs:
   build-macos-arm64:
     runs-on: macos-latest
@@ -40,15 +44,15 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - name: Run Rust unit tests
-        working-directory: app/src-tauri
-        run: cargo test --target aarch64-apple-darwin
-
       - name: Build frontend & run Sites tests
         working-directory: app
         run: |
           npm run build
           npm run test:sites
+
+      - name: Run Rust unit tests
+        working-directory: app/src-tauri
+        run: cargo test --lib --target aarch64-apple-darwin
 
       - name: Build HopWay macOS arm64 (.dmg & .app)
         working-directory: app
@@ -79,3 +83,42 @@ jobs:
           files: |
             release-artifacts/HopWay-macOS-arm64.dmg
             release-artifacts/HopWay-macOS-arm64.app.tar.gz
+
+      - name: Update latest.json with macOS arm64 asset (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 6); do
+            if gh release download "$GITHUB_REF_NAME" -p latest.json -D release-artifacts --clobber; then
+              break
+            fi
+            echo "Waiting for latest.json on release $GITHUB_REF_NAME (attempt $i/6)..."
+            sleep 10
+          done
+          if [ -f release-artifacts/latest.json ]; then
+            python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tar_path = Path("release-artifacts/HopWay-macOS-arm64.app.tar.gz")
+          manifest_path = Path("release-artifacts/latest.json")
+          data = tar_path.read_bytes()
+          sha = hashlib.sha256(data).hexdigest()
+
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          manifest.setdefault("platforms", {})["darwin-aarch64"] = {
+              "url": f"https://github.com/{repo}/releases/download/{tag}/HopWay-macOS-arm64.app.tar.gz",
+              "sha256": sha,
+              "size": len(data),
+          }
+          manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          print(f"Updated latest.json with darwin-aarch64 ({len(data)} bytes, sha256={sha})")
+          PY
+            gh release upload "$GITHUB_REF_NAME" release-artifacts/latest.json --clobber
+          else
+            echo "latest.json not found on release $GITHUB_REF_NAME; skipping manifest update"
+          fi

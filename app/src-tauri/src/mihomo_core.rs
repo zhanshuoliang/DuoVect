@@ -402,6 +402,7 @@ pub fn geodata_status(app_data_dir: &Path) -> (bool, Vec<String>) {
 }
 
 /// Generate a complete, leak-hardened, dual-listener Mihomo configuration YAML.
+#[allow(dead_code)]
 pub fn generate_config_yaml(cfg: &HopWayConfig, app_data_dir: &Path, secret: &str) -> Result<String, String> {
     generate_config_yaml_ext(cfg, app_data_dir, secret, None)
 }

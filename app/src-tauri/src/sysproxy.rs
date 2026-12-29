@@ -435,18 +435,48 @@ pub fn refresh_launch_at_login_path_if_enabled() {
 
 const ELEVATED_TASK_NAME: &str = "HopWayElevated";
 
+#[cfg(windows)]
+fn elevated_task_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, bool)>> {
+    use std::sync::{Mutex, OnceLock};
+    static ELEVATED_TASK_CACHE: OnceLock<Mutex<Option<(std::time::Instant, bool)>>> = OnceLock::new();
+    ELEVATED_TASK_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(windows)]
+fn query_elevated_service_task_uncached() -> bool {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new("schtasks.exe");
+    cmd.args(["/Query", "/TN", ELEVATED_TASK_NAME])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x08000000);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+fn query_elevated_service_task_uncached() -> bool {
+    false
+}
+
 pub fn read_elevated_service_task() -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        use std::process::{Command, Stdio};
-        let mut cmd = Command::new("schtasks.exe");
-        cmd.args(["/Query", "/TN", ELEVATED_TASK_NAME])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x08000000);
-        cmd.status().map(|s| s.success()).unwrap_or(false)
+        let cache = elevated_task_cache();
+        if let Ok(g) = cache.lock() {
+            if let Some((at, val)) = *g {
+                if at.elapsed() < std::time::Duration::from_secs(15) {
+                    return val;
+                }
+            }
+        }
+        let val = query_elevated_service_task_uncached();
+        if let Ok(mut g) = cache.lock() {
+            *g = Some((std::time::Instant::now(), val));
+        }
+        val
     }
     #[cfg(not(windows))]
     {
@@ -494,11 +524,32 @@ pub fn set_elevated_service_task(enabled: bool) -> Result<bool, String> {
                 .creation_flags(0x08000000);
             let _ = cmd.status();
         }
-        Ok(read_elevated_service_task())
+        let actual = query_elevated_service_task_uncached();
+        if let Ok(mut g) = elevated_task_cache().lock() {
+            *g = Some((std::time::Instant::now(), actual));
+        }
+        Ok(actual)
     }
     #[cfg(not(windows))]
     {
         let _ = enabled;
         Err("当前平台无需 Windows 提权计划任务".into())
     }
+}
+
+/// Auto-heal stale `HopWayElevated` scheduled task path when moving portable DuoVect binary.
+pub fn refresh_elevated_task_path_if_enabled(is_elevated: bool) {
+    if !is_elevated || !read_elevated_service_task() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let exe_str = exe.to_string_lossy().to_ascii_lowercase();
+    if exe_str.contains("\\target\\debug\\")
+        || exe_str.contains("\\target\\release\\")
+        || exe_str.contains("/target/debug/")
+        || exe_str.contains("/target/release/")
+    {
+        return;
+    }
+    let _ = set_elevated_service_task(true);
 }

@@ -969,8 +969,17 @@ export function App() {
     }, 260);
   };
 
+  // Force OS widget window to expand from 16px peek strip to 82px side pill on trip
+  useEffect(() => {
+    if (!widgetView || widgetDock !== "peek" || widgetExpanded) return;
+    if (overview.gate.state === "tripped" && !widgetPeekOpen) {
+      setWidgetPeekOpen(true);
+      if (native) void invoke("set_widget_peek_open", { open: true });
+    }
+  }, [widgetDock, widgetExpanded, overview.gate.state, widgetPeekOpen]);
+
   const handleCopyWidgetIp = (ipText) => {
-    if (!ipText || ipText === "未锁定") return;
+    if (!ipText || ipText === "未锁定" || ipText === t("widget.unlocked")) return;
     navigator.clipboard?.writeText(ipText).then(() => {
       setWidgetIpCopied(true);
       setTimeout(() => setWidgetIpCopied(false), 1600);
@@ -1010,7 +1019,7 @@ export function App() {
   );
 
   const gateVis = stateVisual(overview.gate.state);
-  const pinnedDisplay = overview.store.effectivePinnedIp || overview.gate.observedIp || "未锁定";
+  const pinnedDisplay = overview.store.effectivePinnedIp || overview.gate.observedIp || t("widget.unlocked");
   const exitFlagCode = overview.gate.observedCountry || overview.store.activeExitRegion;
   const fwCount = firewallRules.filter((r) => r.enabled).length;
   const activeDelay = activeRelayNode ? delays[activeRelayNode.name] : null;
@@ -1035,7 +1044,7 @@ export function App() {
     };
     const liveSpeedShort = isOpen && overview.core.running ? fmtMiniSpeed(traffic.downloadBps) : "";
     const statusText = !isOpen
-      ? (isTripped ? "熔断" : "校验")
+      ? (isTripped ? t("widget.trippedShort") : t("widget.verifyingShort"))
       : liveSpeedShort
         ? `↓${liveSpeedShort}`
         : activeDelay > 0
@@ -1056,8 +1065,8 @@ export function App() {
     const aiTooltip = aiDots.map((d) => `${d.label}: ${d.lit ? "本次已启动" : "待启动"}`).join("\n");
 
     const ipHoverTitle = isTripped
-      ? "Net Cage 已熔断拦截（0 放行）"
-      : `静态出口 IP：${pinnedDisplay}（${overview.store.activeExitName || "静态出口"}）\n第一跳中转：${activeRelayNode?.name || "未选"}\n拖动靠近屏幕左 / 右 / 顶边缘自动吸附 · 右键展开/收起`;
+      ? t("widget.trippedTip")
+      : `静态出口 IP：${pinnedDisplay}（${overview.store.activeExitName || t("widget.noExit")}）\n第一跳中转：${activeRelayNode?.name || "未选"}\n拖动靠近屏幕左 / 右 / 顶边缘自动吸附 · 右键展开/收起`;
 
     const onWidgetContext = (e) => {
       e.preventDefault();
@@ -1129,7 +1138,7 @@ export function App() {
             <button
               className="obs-shield-btn"
               onClick={guardClick(() => native && invoke("show_main"))}
-              title={`点击打开 DuoVect 主界面\n${ipHoverTitle}`}
+              title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
             >
               <ShieldGlyph size={21} />
             </button>
@@ -1159,7 +1168,7 @@ export function App() {
             <svg className="obs-ear-tl" width="12" height="12" viewBox="0 0 12 12"><path d="M12 0 H0 C6 0 12 6 12 12 Z" fill={earTopFill} /></svg>
             <svg className="obs-ear-tr" width="12" height="12" viewBox="0 0 12 12"><path d="M0 0 H12 C6 0 0 6 0 12 Z" fill={earTopFill} /></svg>
 
-            <button className="obs-shield-btn" onClick={guardClick(() => native && invoke("show_main"))} title={`点击打开主界面\n${ipHoverTitle}`}>
+            <button className="obs-shield-btn" onClick={guardClick(() => native && invoke("show_main"))} title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}>
               <ShieldGlyph size={18} />
             </button>
 
@@ -1177,7 +1186,7 @@ export function App() {
           </div>
         ) : !widgetExpanded ? (
           <div className={`obs-float-pill ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown} title={ipHoverTitle}>
-            <button className="obs-shield-btn" onClick={guardClick(() => native && invoke("show_main"))} title={`点击打开主界面\n${ipHoverTitle}`}>
+            <button className="obs-shield-btn" onClick={guardClick(() => native && invoke("show_main"))} title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}>
               <ShieldGlyph size={19} />
             </button>
 
@@ -1217,7 +1226,7 @@ export function App() {
                   onClick={() => !isTripped && handleCopyWidgetIp(pinnedDisplay)}
                 >
                   <span>{isTripped ? "BLOCKED" : pinnedDisplay}</span>
-                  {!isTripped && pinnedDisplay !== "未锁定" && (
+                  {!isTripped && pinnedDisplay !== "未锁定" && pinnedDisplay !== t("widget.unlocked") && (
                     <span className="obs-copy-badge">{widgetIpCopied ? t("widget.copied") : t("widget.copyIp")}</span>
                   )}
                 </div>
@@ -2297,13 +2306,18 @@ export function App() {
           {/* ==================== PAGE 4.5: PERSISTENT LOGS (SIZE-BOUNDED RING LOG) ==================== */}
           {page === "logs" && (() => {
             const CAT_LABEL = {
-              core: "内核",
-              cage: "AI Cage",
-              proxy: "代理",
-              sub: "订阅",
-              system: "系统",
+              core: t("logs.catCore"),
+              cage: t("logs.catCage"),
+              proxy: t("logs.catProxy"),
+              sub: t("logs.catSub"),
+              system: t("logs.catSystem"),
             };
-            const LVL_LABEL = { ok: "成功", info: "信息", warn: "警告", err: "错误" };
+            const LVL_LABEL = {
+              ok: t("logs.lvlOk"),
+              info: t("logs.lvlInfo"),
+              warn: t("logs.lvlWarn"),
+              err: t("logs.lvlErr"),
+            };
             const q = logSearch.trim().toLowerCase();
             const visibleLogs = (logsSnap.entries || []).filter((ev) => {
               if (logLevelFilter !== "all" && ev.level !== logLevelFilter) return false;
@@ -2370,16 +2384,16 @@ export function App() {
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
                       <button className="fc-btn tonal sm" onClick={() => void refreshLogs()}>
                         <IconRefresh size={15} stroke={1.9} />
-                        <span>刷新</span>
+                        <span>{t("logs.refresh")}</span>
                       </button>
                       <button className="fc-btn outlined sm" onClick={() => void handleCopyLogs()} disabled={visibleLogs.length === 0}>
                         <IconCopy size={15} stroke={1.9} />
-                        <span>复制日志</span>
+                        <span>{t("logs.copy")}</span>
                       </button>
                       {native && (
                         <button className="fc-btn outlined sm" onClick={() => invoke("open_logs_folder").catch((e) => showToast(String(e)))}>
                           <IconFolderOpen size={15} stroke={1.9} />
-                          <span>打开目录</span>
+                          <span>{t("logs.openDir")}</span>
                         </button>
                       )}
                       <button className="fc-btn danger sm" onClick={() => void handleClearLogs()}>
@@ -2391,7 +2405,7 @@ export function App() {
                     <div className="fc-card tonal" style={{ padding: "14px 18px", marginBottom: 14, gap: 10 }}>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
                         <div style={{ fontSize: 13, fontWeight: 700 }}>
-                          本地持久化环形日志 · 共 {logsSnap.entries.length} 条记录（上限 {fmtBytes(logsSnap.maxBytes)}）
+                          {t("logs.ringSummary", { count: logsSnap.entries.length, max: fmtBytes(logsSnap.maxBytes) })}
                         </div>
                         <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>
                           {fmtBytes(logsSnap.fileBytes)} / {fmtBytes(logsSnap.maxBytes)} ({pct}%)
@@ -2410,14 +2424,14 @@ export function App() {
                     <div className="fc-filter-bar" style={{ marginBottom: 14 }}>
                       <div className="fc-search">
                         <IconSearch size={15} stroke={1.9} />
-                        <input value={logSearch} onChange={(e) => setLogSearch(e.target.value)} placeholder="搜索日志关键词（如 测速 / 出口 / 防火墙 / Devin）..." />
+                        <input value={logSearch} onChange={(e) => setLogSearch(e.target.value)} placeholder={t("logs.searchPlaceholder")} />
                       </div>
                       {[
                         ["all", t("logs.all")],
-                        ["ok", "成功"],
-                        ["info", "信息"],
-                        ["warn", "警告"],
-                        ["err", "错误"],
+                        ["ok", t("logs.lvlOk")],
+                        ["info", t("logs.lvlInfo")],
+                        ["warn", t("logs.lvlWarn")],
+                        ["err", t("logs.lvlErr")],
                       ].map(([lvl, label]) => (
                         <button key={lvl} className={`fc-chip ${logLevelFilter === lvl ? "active" : ""}`} onClick={() => setLogLevelFilter(lvl)}>
                           {logLevelFilter === lvl && <IconCheck size={13} stroke={2.4} />}
