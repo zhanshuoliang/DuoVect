@@ -27,6 +27,12 @@ function routePriority(rk) {
   return 0;
 }
 
+function fmtRate(bps) {
+  if (!Number.isFinite(bps) || bps < 512) return "";
+  if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+  return `${Math.round(bps / 1024)} KB/s`;
+}
+
 export function ProcessHopTopology({
   mode = "topo",
   connections = [],
@@ -36,6 +42,7 @@ export function ProcessHopTopology({
   fmtBytes,
   busy = false,
   onBypassProcess,
+  onInspectProcess,
   t,
 }) {
   const [selectedProc, setSelectedProc] = useState(null);
@@ -52,6 +59,7 @@ export function ProcessHopTopology({
   // Persistent refs so 3s polling or hover/click NEVER resets particle positions
   const linksRef = useRef([]);
   const particlesMapRef = useRef(new Map());
+  const prevTotalsRef = useRef({ ts: 0, map: new Map() });
   const geomSizeRef = useRef({ width: 1, height: 1 });
   const stateRef = useRef({
     processes: [],
@@ -101,7 +109,22 @@ export function ProcessHopTopology({
         entry.topHost = c.host;
       }
     }
-    return Array.from(map.values()).sort((a, b) => b.bytes - a.bytes || b.count - a.count);
+    const sorted = Array.from(map.values()).sort((a, b) => b.bytes - a.bytes || b.count - a.count);
+    const now = performance.now();
+    const prev = prevTotalsRef.current;
+    const elapsedSec = prev.ts > 0 ? Math.max(0.5, (now - prev.ts) / 1000) : 0;
+    const nextMap = new Map();
+    for (const entry of sorted) {
+      nextMap.set(entry.name, entry.bytes);
+      const oldBytes = prev.map.get(entry.name);
+      if (elapsedSec > 0 && oldBytes != null && entry.bytes >= oldBytes) {
+        entry.rateBps = (entry.bytes - oldBytes) / elapsedSec;
+      } else {
+        entry.rateBps = 0;
+      }
+    }
+    prevTotalsRef.current = { ts: now, map: nextMap };
+    return sorted;
   }, [connections]);
 
   const topoProcesses = useMemo(
@@ -442,7 +465,7 @@ export function ProcessHopTopology({
                   </div>
                 </div>
                 <span className="dv-hc-bytes mono" style={{ color }}>
-                  {fmtBytes(proc.bytes)}
+                  {fmtRate(proc.rateBps) || fmtBytes(proc.bytes)}
                 </span>
               </div>
 
@@ -468,16 +491,27 @@ export function ProcessHopTopology({
 
               <div className="dv-hc-foot">
                 <span className={`dv-route-badge ${proc.route}`}>{routeLabel(proc.route)}</span>
-                {canBypass && (
-                  <button
-                    type="button"
-                    className="fc-btn outlined sm"
-                    disabled={busy}
-                    onClick={() => onBypassProcess(proc.name)}
-                  >
-                    {t("conn.bypassProcess")}
-                  </button>
-                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {!proc.isFallback && onInspectProcess && (
+                    <button
+                      type="button"
+                      className="fc-btn tonal sm"
+                      onClick={() => onInspectProcess(proc.name)}
+                    >
+                      {t("conn.viewDetails")}
+                    </button>
+                  )}
+                  {canBypass && (
+                    <button
+                      type="button"
+                      className="fc-btn outlined sm"
+                      disabled={busy}
+                      onClick={() => onBypassProcess(proc.name)}
+                    >
+                      {t("conn.bypassProcess")}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -545,7 +579,7 @@ export function ProcessHopTopology({
                   </div>
                 </div>
                 <span className="dv-topo-proc-spd mono" style={{ color }}>
-                  {fmtBytes(proc.bytes)}
+                  {fmtRate(proc.rateBps) || fmtBytes(proc.bytes)}
                 </span>
               </button>
             );
@@ -628,6 +662,15 @@ export function ProcessHopTopology({
                 {t("conn.bypassProcess")}
               </button>
             ) : null}
+            {!activeProc.isFallback && onInspectProcess && (
+              <button
+                type="button"
+                className="fc-btn tonal sm"
+                onClick={() => onInspectProcess(activeProc.name)}
+              >
+                {t("conn.viewDetails")}
+              </button>
+            )}
           </div>
         </div>
       )}

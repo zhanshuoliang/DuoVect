@@ -675,11 +675,34 @@ export function App() {
     }
   }, [page, logsSubTab, refreshLogs, refreshConnections, refreshFailoverEvents]);
 
-  // Keyboard shortcuts: Ctrl/Cmd + 1..6 switches main pages
+  // Keyboard shortcuts: Esc closes overlays, / focuses search, Ctrl/Cmd + 1..6 switches pages
   useEffect(() => {
     if (widgetView) return;
     const onKey = (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key === "Escape") {
+        setAppModal(null);
+        setSubModal(null);
+        setNodeModal(null);
+        setAddProfileMenu(false);
+        setActiveSheet(null);
+        return;
+      }
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      const isEditable =
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        Boolean(document.activeElement?.isContentEditable);
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditable) {
+        const searchInput = document.querySelector(".fc-stage .fc-search input");
+        if (searchInput instanceof HTMLInputElement) {
+          e.preventDefault();
+          searchInput.focus();
+          searchInput.select();
+        }
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || isEditable) return;
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < RAIL_ITEMS.length) {
         e.preventDefault();
@@ -1742,6 +1765,7 @@ export function App() {
                 </button>
               </div>
 
+              <div key={proxyTab} className="dv-sub-enter">
               {proxyTab === "relay" && (
                 <>
                   <div className="fc-filter-bar">
@@ -1980,6 +2004,7 @@ export function App() {
                   )}
                 </div>
               )}
+              </div>
             </>
           )}
 
@@ -2178,11 +2203,12 @@ export function App() {
                   <h1 className="fc-page-title">AI Cage</h1>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
-                      className="fc-btn outlined sm"
+                      className="fc-btn tonal sm"
                       disabled={busy || !overview.core.running}
-                      onClick={() => native && runAction(() => invoke("drill_trip"), t("dash.drillTrip"))}
+                      onClick={() => native && runAction(() => invoke("recheck_exit"), t("dash.recheck"))}
                     >
-                      {t("dash.drillTrip")}
+                      <IconRefresh size={14} stroke={2} />
+                      <span>{t("dash.recheck")}</span>
                     </button>
                     <button className="fc-btn filled sm" onClick={() => setAppModal({ initial: null, kind: "ai_custom" })}>
                       <IconPlus size={15} stroke={2.3} />
@@ -2263,20 +2289,23 @@ export function App() {
 
                         {meta.desc && <p className="fc-ai-desc">{meta.desc}</p>}
 
-                        <div className="fc-ai-badges">
-                          <span className={`fc-badge sm ${meta.found ? "ok" : "warn"}`}>
-                            {isCustom ? "已指定路径" : meta.found ? `已找到 ${meta.exeCount} 个程序文件` : "点编辑指定路径"}
+                        <div className="fc-ai-meta-line mono">
+                          <span className={meta.found ? "ok" : "warn"}>
+                            {isCustom ? "已指定路径" : meta.found ? `${meta.exeCount} 个程序` : "需指定路径"}
                           </span>
+                          <span className="sep">·</span>
+                          <span>{tzLabel}</span>
+                          <span className="sep">·</span>
+                          <span>{app.lang}</span>
                           {managedRunning && (
-                            <span className="fc-badge sm ok" title="退出 DuoVect 时将优雅同步关闭该应用">
-                              已托管 · 退出同步关闭
-                            </span>
+                            <>
+                              <span className="sep">·</span>
+                              <span className="fc-ai-live-tag" title="退出 DuoVect 时将优雅同步关闭该应用">
+                                <span className="fc-dot ok" />
+                                已托管
+                              </span>
+                            </>
                           )}
-                        </div>
-
-                        <div className="fc-ai-env">
-                          <span className="fc-mini-tag mono">TZ: {tzLabel}</span>
-                          <span className="fc-mini-tag mono">lang: {app.lang}</span>
                         </div>
 
                         <div className="fc-ai-foot">
@@ -2643,6 +2672,7 @@ export function App() {
                   </div>
                 </div>
 
+                <div key={logsSubTab} className="dv-sub-enter">
                 {/* SUBTAB 1: RUNTIME LOGS */}
                 {logsSubTab === "logs" && (
                   <>
@@ -2888,6 +2918,11 @@ export function App() {
                           fmtBytes={fmtBytes}
                           busy={busy}
                           onBypassProcess={(proc) => void doBypass("process", proc)}
+                          onInspectProcess={(proc) => {
+                            setConnSearch(proc);
+                            setConnRouteFilter("all");
+                            setConnViewMode("list");
+                          }}
                           t={t}
                         />
                       )}
@@ -2924,6 +2959,13 @@ export function App() {
                           </button>
                         ))}
                       </div>
+
+                      {traceLoading && !traceResult && (
+                        <div className="dv-skeleton-stack" aria-busy="true">
+                          <div className="dv-skeleton-bar" style={{ width: "62%" }} />
+                          <div className="dv-skeleton-bar" style={{ width: "88%", height: 34 }} />
+                        </div>
+                      )}
 
                       {traceResult && (
                         <div className="dv-trace-result">
@@ -2963,6 +3005,14 @@ export function App() {
                           {auditLoading ? t("diag.auditing") : t("diag.auditBtn")}
                         </button>
                       </div>
+
+                      {auditLoading && !auditReport && (
+                        <div className="dv-skeleton-stack" aria-busy="true">
+                          <div className="dv-skeleton-bar" style={{ width: "54%" }} />
+                          <div className="dv-skeleton-bar" style={{ width: "100%", height: 48 }} />
+                          <div className="dv-skeleton-bar" style={{ width: "82%" }} />
+                        </div>
+                      )}
 
                       {auditReport && (
                         <>
@@ -3134,6 +3184,7 @@ export function App() {
                     </div>
                   </>
                 )}
+                </div>
               </>
             );
           })()}
@@ -3173,6 +3224,7 @@ export function App() {
                   </div>
                 </div>
 
+                <div key={settingsTab} className="dv-sub-enter">
                 {/* TAB 1: GENERAL (Appearance, Language & Startup) */}
                 {settingsTab === "general" && (
                   <>
@@ -3791,6 +3843,7 @@ export function App() {
                     )}
                   </>
                 )}
+                </div>
               </>
             );
           })()}
