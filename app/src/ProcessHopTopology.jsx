@@ -70,7 +70,11 @@ export function ProcessHopTopology({
   });
 
   const isDark = resolvedTheme !== "light";
-  const isTripped = overview?.gate?.state === "tripped";
+  const hopMode = overview?.store?.hopMode || "dual";
+  const isSingleRelay = hopMode === "single_relay";
+  const isSingleExit = hopMode === "single_exit";
+  const isTwoCol = isSingleRelay || isSingleExit;
+  const isTripped = !isSingleRelay && overview?.gate?.state === "tripped";
   const activeRelay = overview?.store?.activeRelay || "Hop 1 Relay";
   const activeExitName = overview?.store?.activeExitName || "Static Exit";
   const exitIpLabel = pinnedDisplay && pinnedDisplay !== "—" ? pinnedDisplay : activeExitName;
@@ -199,7 +203,7 @@ export function ProcessHopTopology({
       const el = procRefs.current[proc.name];
       const pR = relPoint(el, "right");
       if (!pR) continue;
-      const target = proc.route === "direct" ? drL : h1L;
+      const target = proc.route === "direct" ? drL : isSingleExit ? h2L : h1L;
       if (!target) continue;
       const dx = Math.max(40, Math.abs(target.x - pR.x) * 0.52);
       activeKeys.add(proc.name);
@@ -217,7 +221,7 @@ export function ProcessHopTopology({
       if (proc.route === "hop2") hasHop2 = true;
     }
 
-    if (hasHop2 && h1R && h2L) {
+    if (!isTwoCol && hasHop2 && h1R && h2L) {
       const dx = Math.max(40, Math.abs(h2L.x - h1R.x) * 0.52);
       activeKeys.add("__bridge__");
       nextLinks.push({
@@ -542,7 +546,7 @@ export function ProcessHopTopology({
         </div>
       </div>
 
-      <div className="dv-topo-stage" ref={stageRef}>
+      <div className={`dv-topo-stage ${isTwoCol ? "two-col" : ""}`} ref={stageRef}>
         <canvas ref={canvasRef} className="dv-topo-canvas" />
 
         {/* Column 1: Active Processes */}
@@ -588,18 +592,34 @@ export function ProcessHopTopology({
 
         <div className="dv-topo-gap" />
 
-        {/* Column 2: Hop 1 Relay & DIRECT */}
+        {/* Column 2: Adaptive Hubs */}
         <div className="dv-topo-col dv-topo-col-hubs">
-          <div
-            ref={h1Ref}
-            className={`dv-topo-hub hop1 ${h1Dim || (!activeProc && !hasAnyHop1 && !hasAnyHop2) ? "dim" : ""}`}
-          >
-            <span className="dv-topo-hub-badge" style={{ color: routeColor("hop1", isDark) }}>
-              HOP 1 · RELAY
-            </span>
-            <div className="dv-topo-hub-title">{activeRelay}</div>
-            <div className="dv-topo-hub-sub">{t("conn.hop1")}</div>
-          </div>
+          {!isSingleExit ? (
+            <div
+              ref={h1Ref}
+              className={`dv-topo-hub hop1 ${h1Dim || (!activeProc && !hasAnyHop1 && !hasAnyHop2) ? "dim" : ""}`}
+            >
+              <span className="dv-topo-hub-badge" style={{ color: routeColor("hop1", isDark) }}>
+                {isSingleRelay ? "SINGLE HOP · RELAY" : "HOP 1 · RELAY"}
+              </span>
+              <div className="dv-topo-hub-title">{activeRelay}</div>
+              <div className="dv-topo-hub-sub">{t("conn.hop1")}</div>
+            </div>
+          ) : (
+            <div
+              ref={h2Ref}
+              className={`dv-topo-hub ${isTripped ? "err" : "hop2"} ${h2Dim || (!activeProc && !hasAnyHop2) ? "dim" : ""}`}
+            >
+              <span
+                className="dv-topo-hub-badge"
+                style={{ color: routeColor(isTripped ? "reject" : "hop2", isDark) }}
+              >
+                {isTripped ? t("conn.topoCut") : t("conn.topoLocked")}
+              </span>
+              <div className="dv-topo-hub-title mono">{exitIpLabel}</div>
+              <div className="dv-topo-hub-sub">{activeExitName}</div>
+            </div>
+          )}
 
           <div
             ref={directHubRef}
@@ -613,24 +633,28 @@ export function ProcessHopTopology({
           </div>
         </div>
 
-        <div className="dv-topo-gap" />
+        {!isTwoCol && (
+          <>
+            <div className="dv-topo-gap" />
 
-        {/* Column 3: Hop 2 Static Exit */}
-        <div className="dv-topo-col dv-topo-col-hubs">
-          <div
-            ref={h2Ref}
-            className={`dv-topo-hub ${isTripped ? "err" : "hop2"} ${h2Dim || (!activeProc && !hasAnyHop2) ? "dim" : ""}`}
-          >
-            <span
-              className="dv-topo-hub-badge"
-              style={{ color: routeColor(isTripped ? "reject" : "hop2", isDark) }}
-            >
-              {isTripped ? t("conn.topoCut") : t("conn.topoLocked")}
-            </span>
-            <div className="dv-topo-hub-title mono">{exitIpLabel}</div>
-            <div className="dv-topo-hub-sub">{activeExitName}</div>
-          </div>
-        </div>
+            {/* Column 3: Hop 2 Static Exit */}
+            <div className="dv-topo-col dv-topo-col-hubs">
+              <div
+                ref={h2Ref}
+                className={`dv-topo-hub ${isTripped ? "err" : "hop2"} ${h2Dim || (!activeProc && !hasAnyHop2) ? "dim" : ""}`}
+              >
+                <span
+                  className="dv-topo-hub-badge"
+                  style={{ color: routeColor(isTripped ? "reject" : "hop2", isDark) }}
+                >
+                  {isTripped ? t("conn.topoCut") : t("conn.topoLocked")}
+                </span>
+                <div className="dv-topo-hub-title mono">{exitIpLabel}</div>
+                <div className="dv-topo-hub-sub">{activeExitName}</div>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Bottom Inspector Bar */}

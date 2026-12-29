@@ -147,6 +147,9 @@ pub struct HopWayConfig {
     /// `"rule"` | `"global"` | `"direct"` (Daily port only; Net Cage is always strict static)
     #[serde(default = "default_daily_mode")]
     pub daily_mode: String,
+    /// `"dual"` | `"single_relay"` | `"single_exit"`
+    #[serde(default = "default_hop_mode")]
+    pub hop_mode: String,
     #[serde(default)]
     pub tun_enabled: bool,
     #[serde(default = "default_true")]
@@ -211,6 +214,7 @@ fn default_mihomo_cage_port() -> u16 { 17891 }
 fn default_daily_port() -> u16 { 7897 }
 fn default_controller_port() -> u16 { 19097 }
 fn default_daily_mode() -> String { "rule".into() }
+fn default_hop_mode() -> String { "dual".into() }
 fn default_probe_interval() -> u64 { 15 }
 fn default_recovery_threshold() -> u8 { 2 }
 fn default_theme() -> String { "dark".into() }
@@ -312,6 +316,7 @@ impl Default for HopWayConfig {
             daily_port: default_daily_port(),
             controller_port: default_controller_port(),
             daily_mode: default_daily_mode(),
+            hop_mode: default_hop_mode(),
             tun_enabled: false,
             system_proxy_enabled: true,
             probe_interval_secs: default_probe_interval(),
@@ -396,6 +401,7 @@ pub struct StoreView {
     pub daily_port: u16,
     pub controller_port: u16,
     pub daily_mode: String,
+    pub hop_mode: String,
     pub tun_enabled: bool,
     pub probe_interval_secs: u64,
     pub recovery_threshold: u8,
@@ -466,6 +472,7 @@ pub struct CustomProxyInput {
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
     pub daily_mode: Option<String>,
+    pub hop_mode: Option<String>,
     pub tun_enabled: Option<bool>,
     pub fallback_enabled: Option<bool>,
     pub auto_refresh_on_fail: Option<bool>,
@@ -1604,6 +1611,7 @@ impl HopWayConfig {
             daily_port: self.daily_port,
             controller_port: self.controller_port,
             daily_mode: self.daily_mode.clone(),
+            hop_mode: self.hop_mode.clone(),
             tun_enabled: self.tun_enabled,
             probe_interval_secs: self.probe_interval_secs,
             recovery_threshold: self.recovery_threshold,

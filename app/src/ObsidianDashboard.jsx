@@ -104,6 +104,8 @@ export function ObsidianDashboard({
   t = (k) => k,
   onSelectRelay,
   onDailyMode,
+  onHopMode,
+  onCopyIp,
   onToggleTun,
   onToggleCore,
   onProbeNow,
@@ -122,16 +124,31 @@ export function ObsidianDashboard({
   const h1 = REGION_COORDS[relayCode] || REGION_COORDS.HK;
   const h2 = REGION_COORDS[exitCode] || REGION_COORDS.JP;
 
-  const isTripped = overview.gate.state === "tripped";
+  const hopMode = overview.store.hopMode || "dual";
+  const isSingleRelay = hopMode === "single_relay";
+  const isSingleExit = hopMode === "single_exit";
+  const isTripped = !isSingleRelay && overview.gate.state === "tripped";
   const isOpen = overview.gate.state === "open";
-  const isVerifying = overview.gate.state === "verifying" || overview.gate.state === "recovering";
+  const isVerifying = !isSingleRelay && (overview.gate.state === "verifying" || overview.gate.state === "recovering");
+  const aiCanLaunch = isSingleRelay ? overview.core.running : isOpen;
 
   const activeConns = Math.max(Number(traffic.activeConnections) || 0, Number(overview.gate.activeConnections) || 0);
   const dlText = isTripped || !overview.core.running ? "0 B/s" : fmtSpeed(traffic.downloadBps);
   const ulText = isTripped || !overview.core.running ? "0 B/s" : fmtSpeed(traffic.uploadBps);
 
-  // Two parabolic jump curves: Origin (CN) -> Hop 1 (Relay) -> Hop 2 (Static Exit)
+  // Adaptive parabolic jump curves: dual (ORIGIN->H1->H2), single_exit (ORIGIN->H2), single_relay (ORIGIN->H1)
   const { arc1, arc2, m2x, m2y } = useMemo(() => {
+    if (isSingleExit) {
+      const dist = Math.hypot(h2.x - ORIGIN.x, h2.y - ORIGIN.y);
+      const midx = (ORIGIN.x + h2.x) / 2;
+      const midy = Math.min(ORIGIN.y, h2.y) - Math.min(15, Math.max(7.2, dist * 0.34));
+      return {
+        arc1: "",
+        arc2: `M ${ORIGIN.x} ${ORIGIN.y} Q ${midx.toFixed(2)} ${midy.toFixed(2)} ${h2.x} ${h2.y}`,
+        m2x: midx,
+        m2y: midy,
+      };
+    }
     const dist1 = Math.hypot(h1.x - ORIGIN.x, h1.y - ORIGIN.y);
     const mid1x = (ORIGIN.x + h1.x) / 2;
     const mid1y = Math.min(ORIGIN.y, h1.y) - Math.min(13, Math.max(6.4, dist1 * 0.36));
@@ -142,20 +159,20 @@ export function ObsidianDashboard({
 
     return {
       arc1: `M ${ORIGIN.x} ${ORIGIN.y} Q ${mid1x.toFixed(2)} ${mid1y.toFixed(2)} ${h1.x} ${h1.y}`,
-      arc2: `M ${h1.x} ${h1.y} Q ${mid2x.toFixed(2)} ${mid2y.toFixed(2)} ${h2.x} ${h2.y}`,
+      arc2: isSingleRelay ? "" : `M ${h1.x} ${h1.y} Q ${mid2x.toFixed(2)} ${mid2y.toFixed(2)} ${h2.x} ${h2.y}`,
       m2x: mid2x,
       m2y: mid2y,
     };
-  }, [h1.x, h1.y, h2.x, h2.y]);
+  }, [h1.x, h1.y, h2.x, h2.y, isSingleExit, isSingleRelay]);
 
   const mapDots = useMemo(() => {
     return WORLD_DOTS.map(([x, y]) => {
       const d1 = Math.hypot(x - h1.x, y - h1.y);
       const d2 = Math.hypot(x - h2.x, y - h2.y);
-      const role = d2 < 3.6 ? "h2" : d1 < 2.6 ? "h1" : "base";
+      const role = !isSingleRelay && d2 < 3.6 ? "h2" : !isSingleExit && d1 < 2.6 ? "h1" : "base";
       return { x, y, role };
     });
-  }, [h1.x, h1.y, h2.x, h2.y]);
+  }, [h1.x, h1.y, h2.x, h2.y, isSingleExit, isSingleRelay]);
 
   // Smooth 26-bar mirrored waveform from latest traffic samples with breathing floor
   const waveBars = useMemo(() => {
@@ -190,12 +207,17 @@ export function ObsidianDashboard({
     const used = (Number(primarySub.uploadBytes) || 0) + (Number(primarySub.downloadBytes) || 0);
     const remain = Math.max(0, total - used);
     const pct = total > 0 ? Math.max(3, Math.min(100, (remain / total) * 100)) : 0;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expireSoon = Boolean(primarySub.expireAt && primarySub.expireAt > nowSec && primarySub.expireAt - nowSec < 3 * 86400);
+    const isLow = total > 0 && remain / total < 0.1;
     return {
       name: primarySub.name || "中转订阅",
       remainGb: (remain / 1024 ** 3).toFixed(2),
       totalGb: (total / 1024 ** 3).toFixed(0),
       pct,
       expire: fmtDateShort(primarySub.expireAt),
+      isLow,
+      expireSoon,
     };
   }, [primarySub]);
 
@@ -307,26 +329,28 @@ export function ObsidianDashboard({
               />
             ))}
 
-            {/* Hop 1 & Hop 2 Parabolic Jump Arcs */}
-            <path d={arc1} className="hw-arc-1" />
-            <path d={arc2} className={`hw-arc-2 ${isTripped ? "tripped" : ""}`} />
+            {/* Adaptive Hop Arcs */}
+            {arc1 && <path d={arc1} className="hw-arc-1" />}
+            {arc2 && <path d={arc2} className={`hw-arc-2 ${isTripped ? "tripped" : ""}`} />}
 
             {/* Live Jumping Energy Packets */}
             {overview.core.running && (
               <>
-                <circle r="0.62" className="hw-packet-1" filter="url(#hwGlowSoft)">
-                  <animateMotion dur="2.1s" repeatCount="indefinite" path={arc1} />
-                </circle>
-                {!isTripped ? (
+                {arc1 && (
+                  <circle r="0.62" className="hw-packet-1" filter="url(#hwGlowSoft)">
+                    <animateMotion dur="2.1s" repeatCount="indefinite" path={arc1} />
+                  </circle>
+                )}
+                {arc2 && (!isTripped ? (
                   <circle r="0.72" className="hw-packet-2" filter="url(#hwGlowSoft)">
-                    <animateMotion dur="1.7s" begin="0.55s" repeatCount="indefinite" path={arc2} />
+                    <animateMotion dur="1.7s" begin={arc1 ? "0.55s" : "0s"} repeatCount="indefinite" path={arc2} />
                   </circle>
                 ) : (
                   <g transform={`translate(${m2x.toFixed(2)}, ${(m2y + 2.2).toFixed(2)})`}>
                     <circle r="1.7" className="hw-cut-bg" strokeWidth="0.35" />
                     <path d="M -0.65 -0.65 L 0.65 0.65 M 0.65 -0.65 L -0.65 0.65" className="hw-cut-x" strokeWidth="0.38" strokeLinecap="round" />
                   </g>
-                )}
+                ))}
               </>
             )}
 
@@ -335,20 +359,28 @@ export function ObsidianDashboard({
             <circle cx={ORIGIN.x} cy={ORIGIN.y} r="0.46" className="hw-origin-dot" />
             <text x={ORIGIN.x} y={ORIGIN.y + 2.55} textAnchor="middle" className="hw-map-tag muted">LOCAL</text>
 
-            <circle cx={h1.x} cy={h1.y} r="1.7" fill="none" strokeWidth="0.16" className="hw-static-ring-h1" />
-            {overview.core.running && <circle cx={h1.x} cy={h1.y} r="1.8" fill="none" strokeWidth="0.22" className="hw-ring-h1" />}
-            <circle cx={h1.x} cy={h1.y} r="0.62" className="hw-beacon-h1" filter="url(#hwGlowSoft)" />
-            <text x={h1.x} y={h1.y + 3.25} textAnchor="middle" className="hw-map-tag h1">H1 · {relayCode}</text>
-
-            <circle cx={h2.x} cy={h2.y} r="2.2" fill="none" strokeWidth="0.18" className={`hw-static-ring-h2 ${isTripped ? "err" : ""}`} />
-            {overview.core.running && (
+            {!isSingleExit && (
               <>
-                <circle cx={h2.x} cy={h2.y} r="2.4" fill="none" strokeWidth="0.24" className={`hw-ring-h2 ${isTripped ? "err" : ""}`} />
-                <circle cx={h2.x} cy={h2.y} r="2.4" fill="none" strokeWidth="0.2" className={`hw-ring-h2 delay ${isTripped ? "err" : ""}`} />
+                <circle cx={h1.x} cy={h1.y} r="1.7" fill="none" strokeWidth="0.16" className="hw-static-ring-h1" />
+                {overview.core.running && <circle cx={h1.x} cy={h1.y} r="1.8" fill="none" strokeWidth="0.22" className="hw-ring-h1" />}
+                <circle cx={h1.x} cy={h1.y} r="0.62" className="hw-beacon-h1" filter="url(#hwGlowSoft)" />
+                <text x={h1.x} y={h1.y + 3.25} textAnchor="middle" className="hw-map-tag h1">H1 · {relayCode}</text>
               </>
             )}
-            <circle cx={h2.x} cy={h2.y} r="0.76" className={`hw-beacon-h2 ${isTripped ? "err" : ""}`} filter="url(#hwGlowSoft)" />
-            <text x={h2.x} y={h2.y - 3.0} textAnchor="middle" className={`hw-map-tag h2 ${isTripped ? "err" : ""}`}>H2 · {h2.label}</text>
+
+            {!isSingleRelay && (
+              <>
+                <circle cx={h2.x} cy={h2.y} r="2.2" fill="none" strokeWidth="0.18" className={`hw-static-ring-h2 ${isTripped ? "err" : ""}`} />
+                {overview.core.running && (
+                  <>
+                    <circle cx={h2.x} cy={h2.y} r="2.4" fill="none" strokeWidth="0.24" className={`hw-ring-h2 ${isTripped ? "err" : ""}`} />
+                    <circle cx={h2.x} cy={h2.y} r="2.4" fill="none" strokeWidth="0.2" className={`hw-ring-h2 delay ${isTripped ? "err" : ""}`} />
+                  </>
+                )}
+                <circle cx={h2.x} cy={h2.y} r="0.76" className={`hw-beacon-h2 ${isTripped ? "err" : ""}`} filter="url(#hwGlowSoft)" />
+                <text x={h2.x} y={h2.y - 3.0} textAnchor="middle" className={`hw-map-tag h2 ${isTripped ? "err" : ""}`}>H2 · {h2.label}</text>
+              </>
+            )}
           </svg>
         </div>
 
@@ -358,20 +390,30 @@ export function ObsidianDashboard({
         <div className="hw-hud-top">
           <div className="hw-ip-naked">
             <div className="hw-ip-meta">
-              <Flag code={exitFlagCode} />
-              <span>{overview.store.activeExitName || t("dash.noExit")}</span>
-              <span className={`hw-lock-chip ${!overview.core.running ? "stopped" : isTripped ? "err" : isOpen ? "ok" : "amber"}`}>
+              <Flag code={isSingleRelay ? activeRelayNode?.region : exitFlagCode} />
+              <span>{isSingleRelay ? (overview.store.activeRelay || t("dash.addRelaySub")) : (overview.store.activeExitName || t("dash.noExit"))}</span>
+              <span className={`hw-lock-chip ${!overview.core.running ? "stopped" : isSingleRelay ? "amber" : isTripped ? "err" : isOpen ? "ok" : "amber"}`}>
                 {!overview.core.running
                   ? t("gate.stopped")
-                  : isTripped
-                    ? t("gate.tripped")
-                    : isVerifying
-                      ? t("gate.verifying")
-                      : t("gate.open")}
+                  : isSingleRelay
+                    ? t("hop.singleRelay")
+                    : isTripped
+                      ? t("gate.tripped")
+                      : isVerifying
+                        ? t("gate.verifying")
+                        : t("gate.open")}
               </span>
             </div>
-            <div className={`hw-ip-val mono ${isTripped ? "err" : ""}`}>
-              {isTripped ? "BLOCKED" : pinnedDisplay}
+            <div
+              className={`hw-ip-val mono ${isTripped ? "err" : ""} ${!isSingleRelay && !isTripped && onCopyIp ? "clickable" : ""}`}
+              title={!isSingleRelay && !isTripped && onCopyIp ? t("dash.copiedIp") : undefined}
+              onClick={() => {
+                if (!isSingleRelay && !isTripped && pinnedDisplay && pinnedDisplay !== "—" && onCopyIp) {
+                  onCopyIp(pinnedDisplay);
+                }
+              }}
+            >
+              {isSingleRelay ? `${relayCode} · ${t("hop.singleRelay")}` : isTripped ? "BLOCKED" : pinnedDisplay}
             </div>
             <div className="hw-ip-sub mono">
               {activeDelay > 0 && (
@@ -471,38 +513,38 @@ export function ObsidianDashboard({
             ) : (
               <>
                 <button
-                  className={`hw-ai-flat-btn primary ${!isOpen ? "locked" : ""}`}
-                  disabled={busy || !isOpen}
+                  className={`hw-ai-flat-btn primary ${!aiCanLaunch ? "locked" : ""}`}
+                  disabled={busy || !aiCanLaunch}
                   onClick={() => onLaunchApp("claude-desktop")}
                 >
                   <span className="hw-ai-badge primary"><IconSparkles size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Claude</div>
-                    {(!isOpen || claudeLaunched) && <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : t("dash.running")}</div>}
+                    {(!aiCanLaunch || claudeLaunched) && <div className="hw-ai-flat-sub">{!aiCanLaunch ? t("dash.blocked") : t("dash.running")}</div>}
                   </div>
                 </button>
 
                 <button
-                  className={`hw-ai-flat-btn ${!isOpen ? "locked" : ""}`}
-                  disabled={busy || !isOpen}
+                  className={`hw-ai-flat-btn ${!aiCanLaunch ? "locked" : ""}`}
+                  disabled={busy || !aiCanLaunch}
                   onClick={() => onLaunchApp("antigravity")}
                 >
                   <span className="hw-ai-badge"><IconTriangle size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Antigravity</div>
-                    {!isOpen && <div className="hw-ai-flat-sub">{t("dash.blocked")}</div>}
+                    {!aiCanLaunch && <div className="hw-ai-flat-sub">{t("dash.blocked")}</div>}
                   </div>
                 </button>
 
                 <button
-                  className={`hw-ai-flat-btn ${!isOpen ? "locked" : ""}`}
-                  disabled={busy || !isOpen}
+                  className={`hw-ai-flat-btn ${!aiCanLaunch ? "locked" : ""}`}
+                  disabled={busy || !aiCanLaunch}
                   onClick={() => onLaunchApp("codex-desktop")}
                 >
                   <span className="hw-ai-badge"><IconCode size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Codex</div>
-                    {!isOpen && <div className="hw-ai-flat-sub">{t("dash.blocked")}</div>}
+                    {!aiCanLaunch && <div className="hw-ai-flat-sub">{t("dash.blocked")}</div>}
                   </div>
                 </button>
 
@@ -521,46 +563,72 @@ export function ObsidianDashboard({
           </div>
         </div>
 
-        {/* Col 2: Two-Hop Flat Rows */}
+        {/* Col 2: Adaptive Single/Dual-Hop Switcher & Rows */}
         <div className="hw-console-col">
           <div className="hw-col-head">
             <span>{t("dash.twoHop")}</span>
-            <button className="hw-col-link" onClick={() => onNavigate("proxies", "relay")}>
+            <button className="hw-col-link" onClick={() => onNavigate("proxies", isSingleExit ? "exit" : "relay")}>
               {t("dash.nodePool")} <IconChevronRight size={12} />
             </button>
           </div>
 
-          <div className="hw-hop-flat-list">
-            <span className="hw-hop-connector" aria-hidden="true" />
-            <div className="hw-hop-flat-row">
-              <span className="hw-hop-tag h1">H1</span>
-              <select
-                className="hw-hop-select"
-                value={overview.store.activeRelay || ""}
-                onChange={(e) => onSelectRelay(e.target.value)}
-                disabled={overview.store.relayNodes.length === 0}
-              >
-                {overview.store.relayNodes.length === 0 && <option value="">{t("dash.addRelaySub")}</option>}
-                {overview.store.relayNodes.map((r) => (
-                  <option key={r.name} value={r.name}>
-                    {r.name}{delays[r.name] > 0 ? ` (${delays[r.name]} ms)` : ""}
-                  </option>
-                ))}
-              </select>
-              <span className="mono hw-hop1-txt" style={{ fontSize: 11.5, flexShrink: 0 }}>
-                {activeDelay > 0 ? `${activeDelay}ms` : ""}
-              </span>
+          {onHopMode && (
+            <div className="hw-hop-mode-seg" role="tablist">
+              {[
+                ["dual", t("hop.dual")],
+                ["single_exit", t("hop.singleExit")],
+                ["single_relay", t("hop.singleRelay")],
+              ].map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={hopMode === m}
+                  className={hopMode === m ? "active" : ""}
+                  disabled={busy}
+                  onClick={() => { if (hopMode !== m) onHopMode(m); }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
+          )}
 
-            <button className="hw-hop-flat-row clickable" onClick={() => onNavigate("proxies", "exit")}>
-              <span className="hw-hop-tag h2">H2</span>
-              <span className="hw-hop-exit-name">
-                <Flag code={exitFlagCode} /> {overview.store.activeExitName || t("dash.configExit")}
-              </span>
-              <span className="mono hw-hop2-txt" style={{ fontSize: 11.5, flexShrink: 0 }}>
-                {isTripped ? "BLOCKED" : pinnedDisplay}
-              </span>
-            </button>
+          <div className="hw-hop-flat-list">
+            {hopMode === "dual" && <span className="hw-hop-connector" aria-hidden="true" />}
+            {!isSingleExit && (
+              <div className="hw-hop-flat-row">
+                <span className="hw-hop-tag h1">H1</span>
+                <select
+                  className="hw-hop-select"
+                  value={overview.store.activeRelay || ""}
+                  onChange={(e) => onSelectRelay(e.target.value)}
+                  disabled={overview.store.relayNodes.length === 0}
+                >
+                  {overview.store.relayNodes.length === 0 && <option value="">{t("dash.addRelaySub")}</option>}
+                  {overview.store.relayNodes.map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {r.name}{delays[r.name] > 0 ? ` (${delays[r.name]} ms)` : ""}
+                    </option>
+                  ))}
+                </select>
+                <span className="mono hw-hop1-txt" style={{ fontSize: 11.5, flexShrink: 0 }}>
+                  {activeDelay > 0 ? `${activeDelay}ms` : ""}
+                </span>
+              </div>
+            )}
+
+            {!isSingleRelay && (
+              <button className="hw-hop-flat-row clickable" onClick={() => onNavigate("proxies", "exit")}>
+                <span className="hw-hop-tag h2">H2</span>
+                <span className="hw-hop-exit-name">
+                  <Flag code={exitFlagCode} /> {overview.store.activeExitName || t("dash.configExit")}
+                </span>
+                <span className="mono hw-hop2-txt" style={{ fontSize: 11.5, flexShrink: 0 }}>
+                  {isTripped ? "BLOCKED" : pinnedDisplay}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -622,7 +690,13 @@ export function ObsidianDashboard({
                 </div>
                 <div className="hw-quota-foot">
                   <span>{t("dash.expire")} {quotaInfo.expire}</span>
-                  <span>{t("dash.loadedNodes", { count: overview.store.relayNodes.length })}</span>
+                  {(quotaInfo.isLow || quotaInfo.expireSoon) ? (
+                    <span className="hw-quota-warn">
+                      {quotaInfo.isLow ? t("dash.quotaLow") : t("dash.expireSoon")}
+                    </span>
+                  ) : (
+                    <span>{t("dash.loadedNodes", { count: overview.store.relayNodes.length })}</span>
+                  )}
                 </div>
               </>
             ) : (

@@ -237,6 +237,10 @@ fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join("hopway-v2.dat"))
 }
 
+fn effective_has_exit(cfg: &store::HopWayConfig) -> bool {
+    cfg.hop_mode != "single_relay" && cfg.resolve_active_exit().is_some()
+}
+
 fn sync_watchdog(state: &RuntimeState, cfg: &store::HopWayConfig) {
     let pinned_ip = cfg
         .effective_pinned_ip()
@@ -252,7 +256,7 @@ fn sync_watchdog(state: &RuntimeState, cfg: &store::HopWayConfig) {
         },
         recovery_threshold: cfg.recovery_threshold,
         core_running: state.mihomo.is_running(),
-        has_exit: cfg.resolve_active_exit().is_some(),
+        has_exit: effective_has_exit(cfg),
     });
 }
 
@@ -265,7 +269,7 @@ fn on_gate_snapshot(app: &tauri::AppHandle, snap: &gatekeeper::GatekeeperSnapsho
     // Keep the kernel-level Fail-Closed `HopWay-Static` gate strictly synchronized with Watchdog state
     // so Android TUN apps (Claude / ChatGPT) and domain-pinned traffic cut instantly on drift/timeout.
     {
-        let has_exit = st.config.lock().unwrap().resolve_active_exit().is_some();
+        let has_exit = effective_has_exit(&st.config.lock().unwrap());
         let want_open = snap.state == "open" && has_exit;
         let sever = snap.state == "tripped";
         let mihomo_gate = Arc::clone(&st.mihomo);
@@ -1498,6 +1502,12 @@ async fn update_settings(
                 need_restart = true;
             }
         }
+        if let Some(hmode) = patch.hop_mode {
+            if ["dual", "single_relay", "single_exit"].contains(&hmode.as_str()) && cfg.hop_mode != hmode {
+                cfg.hop_mode = hmode;
+                need_restart = true;
+            }
+        }
         if let Some(tun) = patch.tun_enabled {
             if cfg.tun_enabled != tun {
                 cfg.tun_enabled = tun;
@@ -2327,8 +2337,9 @@ async fn launch_or_focus_caged_inner(
         emit_overview(app, state);
         return Err(msg);
     }
-    // Pre-flight check #2: Net Cage Gatekeeper must be verified & open (pinned static IP)
-    if !state.gatekeeper.is_open() {
+    let is_single_relay = state.config.lock().unwrap().hop_mode == "single_relay";
+    // Pre-flight check #2: In dual / single_exit mode, Net Cage Gatekeeper must be verified & open (pinned static IP).
+    if !is_single_relay && !state.gatekeeper.is_open() {
         let msg = "环境预检未通过：Net Cage 当前未处于「出口锁定放行」状态，严禁未校验出口放行！".to_string();
         state.gatekeeper.push_log("err", &msg);
         emit_overview(app, state);
@@ -2348,7 +2359,8 @@ async fn launch_or_focus_caged_inner(
                 target.timezone = tz.to_owned();
             }
         }
-        (target, cfg.cage_port)
+        let port = if is_single_relay { cfg.daily_port } else { cfg.cage_port };
+        (target, port)
     };
     let existing_pid = {
         let mut tracked = state.launched_cage_apps.lock().unwrap();
@@ -2466,7 +2478,8 @@ async fn launch_caged_terminal(
     if !state.mihomo.is_running() {
         return Err("内置 Mihomo 内核未运行，请先启动核心".into());
     }
-    if !state.gatekeeper.is_open() {
+    let is_single_relay = state.config.lock().unwrap().hop_mode == "single_relay";
+    if !is_single_relay && !state.gatekeeper.is_open() {
         return Err("Net Cage 当前未处于「出口锁定放行」状态，严禁打开受保护终端".into());
     }
     let observed_cc = state.gatekeeper.snapshot().observed_country;
@@ -2474,7 +2487,8 @@ async fn launch_caged_terminal(
         let cfg = state.config.lock().unwrap();
         let exit_region = cfg.resolve_active_exit().and_then(|(_, _, v)| v.region).or(observed_cc);
         let tz = launcher::resolve_effective_timezone("auto", exit_region.as_deref());
-        (cfg.cage_port, tz)
+        let port = if is_single_relay { cfg.daily_port } else { cfg.cage_port };
+        (port, tz)
     };
     let msg = tauri::async_runtime::spawn_blocking(move || launcher::launch_caged_terminal(cage_port, &tz))
         .await

@@ -660,10 +660,13 @@ pub fn generate_config_yaml_ext(
         }
     }
 
-    let has_exit = if let Some((_, mut exit_proxy, _)) = active_exit {
+    let use_relay_chain = cfg.hop_mode != "single_exit";
+    let has_exit = if cfg.hop_mode == "single_relay" {
+        false
+    } else if let Some((_, mut exit_proxy, _)) = active_exit {
         if let Some(m) = exit_proxy.as_mapping_mut() {
             m.insert(k("name"), vs(EXIT_NODE_NAME));
-            if !relay_names.is_empty() {
+            if use_relay_chain && !relay_names.is_empty() {
                 m.insert(k("dialer-proxy"), vs(GROUP_RELAY));
             } else {
                 m.remove(k("dialer-proxy"));
@@ -1871,5 +1874,109 @@ mod tests {
             fs::write(gdir.join(name), b"mrs-stub").unwrap();
         }
         assert!(!geodata_needs_refresh(tmp.path(), 7 * 86400));
+    }
+
+    #[test]
+    fn single_exit_mode_removes_dialer_proxy_and_keeps_static_gate_strict() {
+        let mut cfg = HopWayConfig::default();
+        cfg.hop_mode = "single_exit".into();
+        cfg.upsert_custom_proxy(&CustomProxyInput {
+            id: None,
+            hop: "relay".into(),
+            name: "HK-01".into(),
+            raw_config: "ss://YWVzLTEyOC1nY206cA@1.1.1.1:443#HK-01".into(),
+            protocol: String::new(),
+            server: String::new(),
+            port: None,
+            username: String::new(),
+            password: String::new(),
+        })
+        .unwrap();
+        cfg.upsert_custom_proxy(&CustomProxyInput {
+            id: None,
+            hop: "exit".into(),
+            name: "JP-Static".into(),
+            raw_config: "203.0.113.10:1080:user:pass".into(),
+            protocol: String::new(),
+            server: String::new(),
+            port: None,
+            username: String::new(),
+            password: String::new(),
+        })
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let yaml = generate_config_yaml(&cfg, tmp.path(), "test-secret").unwrap();
+        let doc: Value = serde_yaml::from_str(&yaml).unwrap();
+        let proxies = doc.get("proxies").unwrap().as_sequence().unwrap();
+        let exit_node = proxies
+            .iter()
+            .find(|p| p.get("name").and_then(Value::as_str) == Some(EXIT_NODE_NAME))
+            .unwrap();
+        assert!(exit_node.get("dialer-proxy").is_none());
+        let groups = doc.get("proxy-groups").unwrap().as_sequence().unwrap();
+        let static_group = groups
+            .iter()
+            .find(|g| g.get("name").and_then(Value::as_str) == Some(GROUP_STATIC))
+            .unwrap();
+        let members: Vec<&str> = static_group
+            .get("proxies")
+            .unwrap()
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(members, vec!["REJECT", EXIT_NODE_NAME]);
+    }
+
+    #[test]
+    fn single_relay_mode_omits_exit_node_and_routes_daily_via_relay() {
+        let mut cfg = HopWayConfig::default();
+        cfg.hop_mode = "single_relay".into();
+        cfg.upsert_custom_proxy(&CustomProxyInput {
+            id: None,
+            hop: "relay".into(),
+            name: "HK-01".into(),
+            raw_config: "ss://YWVzLTEyOC1nY206cA@1.1.1.1:443#HK-01".into(),
+            protocol: String::new(),
+            server: String::new(),
+            port: None,
+            username: String::new(),
+            password: String::new(),
+        })
+        .unwrap();
+        cfg.upsert_custom_proxy(&CustomProxyInput {
+            id: None,
+            hop: "exit".into(),
+            name: "JP-Static".into(),
+            raw_config: "203.0.113.10:1080:user:pass".into(),
+            protocol: String::new(),
+            server: String::new(),
+            port: None,
+            username: String::new(),
+            password: String::new(),
+        })
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let yaml = generate_config_yaml(&cfg, tmp.path(), "test-secret").unwrap();
+        let doc: Value = serde_yaml::from_str(&yaml).unwrap();
+        let proxies = doc.get("proxies").unwrap().as_sequence().unwrap();
+        assert!(proxies
+            .iter()
+            .all(|p| p.get("name").and_then(Value::as_str) != Some(EXIT_NODE_NAME)));
+        let groups = doc.get("proxy-groups").unwrap().as_sequence().unwrap();
+        let daily_group = groups
+            .iter()
+            .find(|g| g.get("name").and_then(Value::as_str) == Some(GROUP_DAILY))
+            .unwrap();
+        let members: Vec<&str> = daily_group
+            .get("proxies")
+            .unwrap()
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(members.contains(&GROUP_RELAY));
     }
 }

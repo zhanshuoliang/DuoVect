@@ -863,6 +863,64 @@ export function App() {
     void runAction(() => invoke("update_settings", { patch: { dailyMode: mode } }), "已切换日常出站模式（Net Cage 独立不变）");
   };
 
+  const handleHopMode = (mode) => {
+    if (!native) {
+      setOverview((p) => ({ ...p, store: { ...p.store, hopMode: mode } }));
+      return;
+    }
+    const label = mode === "single_exit" ? t("hop.singleExit") : mode === "single_relay" ? t("hop.singleRelay") : t("hop.dual");
+    void runAction(() => invoke("update_settings", { patch: { hopMode: mode } }), `${label}`);
+  };
+
+  const handleCopyIp = async (ip) => {
+    if (!ip) return;
+    try {
+      await navigator.clipboard.writeText(ip);
+      showToast(`${t("dash.copiedIp")}: ${ip}`);
+    } catch {
+      showToast(ip);
+    }
+  };
+
+  const handleSmartClipboardImport = async () => {
+    try {
+      const raw = (await navigator.clipboard.readText()).trim();
+      if (!raw) {
+        showToast(t("import.empty"));
+        return;
+      }
+      if (/^https?:\/\//i.test(raw)) {
+        if (!native) { showToast(`Demo sub: ${raw}`); return; }
+        await runAction(async () => {
+          await invoke("add_subscription", {
+            kind: "relay",
+            name: "Imported Sub",
+            url: raw,
+            rawText: null,
+          });
+          await invoke("refresh_all_subscriptions");
+        }, t("import.subOk"));
+        return;
+      }
+      if (/^(socks5|http|https|vless|vmess|trojan|ss|hysteria2|hy2):\/\//i.test(raw) || /^\d+\.\d+\.\d+\.\d+:\d+/.test(raw)) {
+        if (!native) { showToast(`Demo node: ${raw.slice(0, 32)}`); return; }
+        await runAction(async () => {
+          await invoke("add_custom_node", {
+            kind: "exit",
+            raw,
+            name: null,
+            region: null,
+            pinnedIp: null,
+          });
+        }, t("import.nodeOk"));
+        return;
+      }
+      showToast(t("import.unknown"));
+    } catch (err) {
+      showToast(String(err));
+    }
+  };
+
   const handleToggleSysProxy = () => {
     const next = !overview.systemProxy.matchesHopway;
     if (!native) {
@@ -1704,6 +1762,8 @@ export function App() {
                 t={t}
                 onSelectRelay={handleSelectRelay}
                 onDailyMode={handleDailyMode}
+                onHopMode={handleHopMode}
+                onCopyIp={handleCopyIp}
                 onToggleTun={handleToggleTun}
                 onToggleCore={handleToggleCore}
                 onProbeNow={() => native && runAction(() => invoke("probe_now"), "已触发立即验对")}
@@ -1744,6 +1804,10 @@ export function App() {
               <div className="fc-page-head">
                 <h1 className="fc-page-title">{t("proxies.title")}</h1>
                 <div style={{ display: "flex", gap: 8 }}>
+                  <button className="fc-btn tonal sm" disabled={busy} onClick={() => void handleSmartClipboardImport()}>
+                    <IconCopy size={14} stroke={1.9} />
+                    <span>{t("import.clipboard")}</span>
+                  </button>
                   {proxyTab === "relay" && (
                     <button className="fc-btn tonal sm" disabled={testingDelays || !overview.core.running} onClick={handleTestAllDelays}>
                       {testingDelays ? <IconLoader2 size={15} stroke={2.1} className="spin" /> : <IconBoltFilled size={15} />}
@@ -2011,7 +2075,8 @@ export function App() {
           {/* ==================== PAGE 2.5: AI CAGE (ANTIGRAVITY / CLAUDE / CODEX) ==================== */}
           {page === "ai-cage" && isAndroid && (() => {
             const mode = overview.store.androidVpnMode || "ai_only";
-            const blocked = !overview.core.running || overview.gate.state !== "open";
+            const isSingleRelayMode = (overview.store.hopMode || "dual") === "single_relay";
+            const blocked = isSingleRelayMode ? !overview.core.running : (!overview.core.running || overview.gate.state !== "open");
             const aiAppsList = overview.androidAiApps || [];
             const enabledPkgs = overview.store.androidAiPackages || [];
             const togglePkg = (pkg) => {
@@ -2193,7 +2258,8 @@ export function App() {
               .map((kind) => overview.store.cagedApps.find((a) => a.kind === kind))
               .filter(Boolean)
               .concat(overview.store.cagedApps.filter((a) => a.kind === "ai_custom" || a.kind === "custom"));
-            const blocked = !overview.core.running || overview.gate.state !== "open";
+            const isSingleRelayMode = (overview.store.hopMode || "dual") === "single_relay";
+            const blocked = isSingleRelayMode ? !overview.core.running : (!overview.core.running || overview.gate.state !== "open");
             const hasLegacyRules = firewallRules.some((rule) =>
               /^HopWay-NetCage-(antigravity|claude-desktop|codex-desktop|devin-desktop|orca-desktop)-((Ext|LoopTcp|LoopUdp)-[0-9]+|pf)$/.test(rule.name));
 
@@ -2224,6 +2290,15 @@ export function App() {
                       onClick={() => changeFirewall("remove_legacy_ai_locks", {}, "旧版 AI Cage 规则已还原")}>
                       还原旧规则
                     </button>
+                  </div>
+                )}
+
+                {isSingleRelayMode && (
+                  <div className="fc-card tonal" style={{ marginBottom: 16, padding: "14px 18px", background: "var(--m3-warn-container)", color: "var(--m3-on-warn-container)" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                      <span style={{ fontSize: 13, fontWeight: 500 }}>{t("cage.singleRelayBanner")}</span>
+                      <span className="fc-badge sm warn">{t("cage.singleRelayBadge")}</span>
+                    </div>
                   </div>
                 )}
 
@@ -2503,6 +2578,10 @@ export function App() {
                 <div className="fc-page-head">
                   <h1 className="fc-page-title">{t("profiles.title")}</h1>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <button className="fc-btn tonal sm" disabled={busy} onClick={() => void handleSmartClipboardImport()}>
+                      <IconCopy size={14} stroke={1.9} />
+                      <span>{t("import.clipboard")}</span>
+                    </button>
                     {hasUrlSub && (
                       <button
                         className="fc-btn tonal sm"
