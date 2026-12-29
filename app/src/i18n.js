@@ -196,6 +196,8 @@ const STRINGS = {
     "conn.topoLocked": "HOP 2 · 出口已锁死",
     "conn.topoDirectNote": "已绕过代理直连出口",
     "conn.connsUnit": "{count} 条连接",
+    "conn.showAll": "展开全部 ({count})",
+    "conn.showTop": "仅看前 12",
 
     "diag.traceTitle": "域名路径模拟与逐跳追踪",
     "diag.traceSub": "输入任意域名或网址，查看命中的分流规则、走 Hop 1 还是 Hop 2 静态锁死、实测响应耗时与出口 IP",
@@ -556,6 +558,8 @@ const STRINGS = {
     "conn.topoLocked": "HOP 2 · EXIT LOCKED",
     "conn.topoDirectNote": "Bypassing proxy via direct egress",
     "conn.connsUnit": "{count} conns",
+    "conn.showAll": "Show all ({count})",
+    "conn.showTop": "Top 12",
 
     "diag.traceTitle": "Domain Route Simulation & Hop Trace",
     "diag.traceSub": "Enter any domain or URL to inspect matched rule, Hop 1 vs Hop 2 path, live latency, and exit IP",

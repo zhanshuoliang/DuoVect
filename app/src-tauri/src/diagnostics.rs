@@ -150,7 +150,7 @@ pub fn parse_connections_json(raw: &str, custom_rules: Vec<String>) -> Connectio
     let mut direct_bytes = 0u64;
     let mut connections = Vec::new();
     if let Some(arr) = v.get("connections").and_then(|x| x.as_array()) {
-        for item in arr.iter().take(150) {
+        for item in arr.iter().take(500) {
             let meta = item.get("metadata");
             let host = meta
                 .and_then(|m| m.get("host").and_then(|x| x.as_str()))
