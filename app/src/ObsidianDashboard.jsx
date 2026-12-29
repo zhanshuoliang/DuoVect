@@ -478,7 +478,7 @@ export function ObsidianDashboard({
                   <span className="hw-ai-badge primary"><IconSparkles size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Claude</div>
-                    <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : claudeLaunched ? t("dash.running") : "Tokyo TZ"}</div>
+                    {(!isOpen || claudeLaunched) && <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : t("dash.running")}</div>}
                   </div>
                 </button>
 
@@ -490,7 +490,7 @@ export function ObsidianDashboard({
                   <span className="hw-ai-badge"><IconTriangle size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Antigravity</div>
-                    <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : t("dash.tunTakeover")}</div>
+                    {!isOpen && <div className="hw-ai-flat-sub">{t("dash.blocked")}</div>}
                   </div>
                 </button>
 
@@ -502,7 +502,7 @@ export function ObsidianDashboard({
                   <span className="hw-ai-badge"><IconCode size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Codex</div>
-                    <div className="hw-ai-flat-sub">{!isOpen ? t("dash.blocked") : t("dash.exitLocked")}</div>
+                    {!isOpen && <div className="hw-ai-flat-sub">{t("dash.blocked")}</div>}
                   </div>
                 </button>
 
@@ -514,7 +514,6 @@ export function ObsidianDashboard({
                   <span className="hw-ai-badge"><IconShieldCheck size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">{t("dash.cleanCheck")}</div>
-                    <div className="hw-ai-flat-sub">{t("dash.cleanCheckSub")}</div>
                   </div>
                 </button>
               </>

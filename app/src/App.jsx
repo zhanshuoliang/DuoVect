@@ -15,6 +15,7 @@ import "flag-icons/css/flag-icons.min.css";
 import flagCountries from "flag-icons/country.json";
 import { CagedAppModal, CustomProxyModal, SubscriptionModal } from "./Modals.jsx";
 import { ObsidianDashboard } from "./ObsidianDashboard.jsx";
+import { ProcessHopTopology } from "./ProcessHopTopology.jsx";
 import titleLight from "./assets/duovect/title-on-light.svg";
 import titleDark from "./assets/duovect/title-on-dark.svg";
 import { LANG_KEY, makeT, resolveLang } from "./i18n.js";
@@ -341,6 +342,7 @@ export function App() {
   const [firewallRules, setFirewallRules] = useState([]);
   const [firewallRevision, setFirewallRevision] = useState(0);
   const [page, setPage] = useState("dashboard");
+  const [navGroupsOpen, setNavGroupsOpen] = useState({ core: true, system: true });
   const [proxyTab, setProxyTab] = useState("relay"); // "relay" | "exit" | "fallback"
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
@@ -387,6 +389,7 @@ export function App() {
   const [connSnap, setConnSnap] = useState({ uploadTotal: 0, downloadTotal: 0, connections: [], customRules: [] });
   const [connSearch, setConnSearch] = useState("");
   const [connRouteFilter, setConnRouteFilter] = useState("all");
+  const [connViewMode, setConnViewMode] = useState("topo"); // "topo" | "cards" | "list"
   const [traceDomain, setTraceDomain] = useState("claude.ai");
   const [traceLoading, setTraceLoading] = useState(false);
   const [traceResult, setTraceResult] = useState(null);
@@ -1601,22 +1604,47 @@ export function App() {
       </header>
 
       <div className="fc-body">
-        {/* Borderless Compact Left NavigationRail */}
+        {/* Collapsible Grouped Left NavigationRail */}
         <nav className="fc-rail">
-          {RAIL_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = page === item.id;
-            const navKey = { dashboard: "nav.dashboard", proxies: "nav.proxies", "ai-cage": "nav.aiCage", profiles: "nav.profiles", logs: "nav.logs", settings: "nav.settings" }[item.id];
+          {[
+            { key: "core", label: t("nav.groupCore"), ids: ["dashboard", "proxies", "ai-cage"] },
+            { key: "system", label: t("nav.groupSystem"), ids: ["profiles", "logs", "settings"] },
+          ].map((grp) => {
+            const open = isAndroid ? true : navGroupsOpen[grp.key] !== false;
+            const items = grp.ids.map((id) => RAIL_ITEMS.find((it) => it.id === id)).filter(Boolean);
             return (
-              <button key={item.id} className={`fc-rail-item ${active ? "active" : ""}`} onClick={() => setPage(item.id)}>
-                <span className="fc-rail-pill" style={{ position: "relative" }}>
-                  <Icon size={20} stroke={active ? 2.15 : 1.75} />
-                  {item.id === "settings" && (otaReady || otaAvailable) && (
-                    <span className="dv-rail-dot" />
-                  )}
-                </span>
-                <span>{navKey ? t(navKey) : item.label}</span>
-              </button>
+              <div key={grp.key} className={`fc-rail-group ${open ? "open" : "collapsed"}`}>
+                {!isAndroid && (
+                  <button
+                    type="button"
+                    className="fc-rail-group-btn"
+                    onClick={() => setNavGroupsOpen((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))}
+                  >
+                    <span>{grp.label}</span>
+                    <span className={`fc-rail-chev ${open ? "open" : ""}`}>▾</span>
+                  </button>
+                )}
+                {open && (
+                  <div className="fc-rail-group-items">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const active = page === item.id;
+                      const navKey = { dashboard: "nav.dashboard", proxies: "nav.proxies", "ai-cage": "nav.aiCage", profiles: "nav.profiles", logs: "nav.logs", settings: "nav.settings" }[item.id];
+                      return (
+                        <button key={item.id} className={`fc-rail-item ${active ? "active" : ""}`} onClick={() => setPage(item.id)}>
+                          <span className="fc-rail-pill" style={{ position: "relative" }}>
+                            <Icon size={20} stroke={active ? 2.15 : 1.75} />
+                            {item.id === "settings" && (otaReady || otaAvailable) && (
+                              <span className="dv-rail-dot" />
+                            )}
+                          </span>
+                          <span>{navKey ? t(navKey) : item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             );
           })}
         </nav>
@@ -2747,6 +2775,25 @@ export function App() {
                         </button>
                       </div>
 
+                      <div className="dv-topo-switcher" role="tablist" aria-label={t("logs.tabConnections")}>
+                        {[
+                          ["topo", t("conn.viewTopo")],
+                          ["cards", t("conn.viewCards")],
+                          ["list", t("conn.viewList")],
+                        ].map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            role="tab"
+                            aria-selected={connViewMode === id}
+                            className={`dv-topo-switch-btn ${connViewMode === id ? "active" : ""}`}
+                            onClick={() => setConnViewMode(id)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
                       {(() => {
                         const h2 = connSnap.hop2Bytes || 0;
                         const h1 = connSnap.hop1Bytes || 0;
@@ -2792,43 +2839,57 @@ export function App() {
                         </div>
                       )}
 
-                      <div className="fc-log-list">
-                        {list.length === 0 ? (
-                          <div style={{ padding: 28, textAlign: "center", fontSize: 13, color: "var(--m3-on-surface-variant)" }}>
-                            {t("conn.empty")}
-                          </div>
-                        ) : (
-                          list.map((c) => (
-                            <div key={c.id} className="dv-conn-row">
-                              <div className="dv-conn-main">
-                                <div className="dv-conn-host mono">
-                                  <span>{c.host}{c.dstPort ? `:${c.dstPort}` : ""}</span>
-                                  <span className={`dv-route-badge ${c.routeKind}`}>{routeLabel(c.routeKind)}</span>
-                                </div>
-                                <div className="dv-conn-meta">
-                                  {c.process && <span className="mono">{c.process}</span>}
-                                  {c.rule && <span>· {c.rule}</span>}
-                                  <span className="mono">· ↓ {fmtBytes(c.download)} ↑ {fmtBytes(c.upload)}</span>
-                                </div>
-                              </div>
-                              {c.routeKind !== "direct" && (
-                                <div className="dv-conn-actions">
-                                  {c.process && (
-                                    <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("process", c.process)}>
-                                      {t("conn.bypassProcess")}
-                                    </button>
-                                  )}
-                                  {c.host && !/^\d+\.\d+\.\d+\.\d+$/.test(c.host) && (
-                                    <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("domain", c.host)}>
-                                      {t("conn.bypassDomain")}
-                                    </button>
-                                  )}
-                                </div>
-                              )}
+                      {connViewMode === "list" ? (
+                        <div className="fc-log-list">
+                          {list.length === 0 ? (
+                            <div style={{ padding: 28, textAlign: "center", fontSize: 13, color: "var(--m3-on-surface-variant)" }}>
+                              {t("conn.empty")}
                             </div>
-                          ))
-                        )}
-                      </div>
+                          ) : (
+                            list.map((c) => (
+                              <div key={c.id} className="dv-conn-row">
+                                <div className="dv-conn-main">
+                                  <div className="dv-conn-host mono">
+                                    <span>{c.host}{c.dstPort ? `:${c.dstPort}` : ""}</span>
+                                    <span className={`dv-route-badge ${c.routeKind}`}>{routeLabel(c.routeKind)}</span>
+                                  </div>
+                                  <div className="dv-conn-meta">
+                                    {c.process && <span className="mono">{c.process}</span>}
+                                    {c.rule && <span>· {c.rule}</span>}
+                                    <span className="mono">· ↓ {fmtBytes(c.download)} ↑ {fmtBytes(c.upload)}</span>
+                                  </div>
+                                </div>
+                                {c.routeKind !== "direct" && (
+                                  <div className="dv-conn-actions">
+                                    {c.process && (
+                                      <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("process", c.process)}>
+                                        {t("conn.bypassProcess")}
+                                      </button>
+                                    )}
+                                    {c.host && !/^\d+\.\d+\.\d+\.\d+$/.test(c.host) && (
+                                      <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("domain", c.host)}>
+                                        {t("conn.bypassDomain")}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      ) : (
+                        <ProcessHopTopology
+                          mode={connViewMode}
+                          connections={list}
+                          overview={overview}
+                          pinnedDisplay={pinnedDisplay}
+                          resolvedTheme={resolvedTheme}
+                          fmtBytes={fmtBytes}
+                          busy={busy}
+                          onBypassProcess={(proc) => void doBypass("process", proc)}
+                          t={t}
+                        />
+                      )}
                     </>
                   );
                 })()}

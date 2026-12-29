@@ -3629,8 +3629,8 @@ pub fn run() {
                                 sync_watchdog(&st, &auto_cfg);
                                 emit_overview(&auto_app, &st);
 
-                                // Auto-download official MRS China direct rulesets in background if not yet present
-                                if !mihomo_core::geodata_status(&auto_dir).0 {
+                                // Auto-download / refresh official MRS China direct rulesets if missing or older than 7 days
+                                if mihomo_core::geodata_needs_refresh(&auto_dir, 7 * 86400) {
                                     let geo_app = auto_app.clone();
                                     let geo_dir = auto_dir.clone();
                                     let daily_p = auto_cfg.daily_port;
@@ -3650,15 +3650,15 @@ pub fn run() {
                                                 if st.mihomo.is_running() {
                                                     match tauri::async_runtime::spawn_blocking(move || mihomo_r.start_or_restart(&c, &d)).await {
                                                         Ok(Ok(_)) => {
-                                                            st.gatekeeper.push_log("ok", format!("已自动补全 {} 个国内直连 MRS 规则集（geosite-cn + geoip-cn），国内网站自动直连生效", files.len()));
+                                                            st.gatekeeper.push_log("ok", format!("已自动更新 {} 个国内直连 MRS 规则集（geosite-cn + geoip-cn），国内网站与微信直连已刷新", files.len()));
                                                         }
                                                         Ok(Err(e)) => {
-                                                            st.gatekeeper.push_log("err", format!("MRS 规则集已下载，但重载内核失败：{e}"));
+                                                            st.gatekeeper.push_log("err", format!("MRS 规则集已更新，但重载内核失败：{e}"));
                                                         }
                                                         Err(_) => {}
                                                     }
                                                 } else {
-                                                    st.gatekeeper.push_log("ok", format!("已自动补全 {} 个国内直连 MRS 规则集（geosite-cn + geoip-cn）", files.len()));
+                                                    st.gatekeeper.push_log("ok", format!("已自动更新 {} 个国内直连 MRS 规则集（geosite-cn + geoip-cn）", files.len()));
                                                 }
                                                 emit_overview(&geo_app, &st);
                                             }

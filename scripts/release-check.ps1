@@ -38,10 +38,10 @@ if ($tauriAndroid.version -ne $Version) { Fail "app/src-tauri/tauri.android.conf
 Ok "app/src-tauri/tauri.android.conf.json = $Version"
 
 $siteHtml = Get-Content -Raw -Encoding UTF8 "website/index.html"
-if ($siteHtml -notmatch "id=`"hero-version`"[^>]*>v$([regex]::Escape($Version))<") {
-  Fail "website/index.html hero-version does not match v$Version"
+if ($siteHtml -notmatch "id=`"(hero-version|hero-dl-btn)`"[^>]*>[^<]*v$([regex]::Escape($Version))") {
+  Fail "website/index.html hero version does not match v$Version"
 }
-Ok "website/index.html hero-version = v$Version"
+Ok "website/index.html hero version = v$Version"
 
 # 2. Build frontend + Windows EXE WITH --features tauri/custom-protocol
 if (-not $SkipBuild) {

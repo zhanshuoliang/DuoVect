@@ -55,6 +55,13 @@ const CHINA_P2P_DIRECT_DOMAINS: &[&str] = &[
     "hc-cdn.cn",
     "vmall.com",
     "harmonyos.com",
+    // WeChat Moments / media CDNs (avoid Fake-IP & IPv6-reject stalls on Mars/HttpDNS)
+    "qpic.cn",
+    "qlogo.cn",
+    "weixin.qq.com",
+    "wx.qq.com",
+    "weixin.com",
+    "servicewechat.com",
 ];
 
 const CHINA_DIRECT_PROCESSES: &[&str] = &[
@@ -68,6 +75,11 @@ const CHINA_DIRECT_PROCESSES: &[&str] = &[
     "ToDesk",
     "ipc_webrtc_receiver.exe",
     "ipc_webrtc_receiver",
+    "WeChat.exe",
+    "Weixin.exe",
+    "WeChatAppEx.exe",
+    "WeChatPlayer.exe",
+    "WeChat",
 ];
 
 /// Built-in AI Cage desktop & CLI processes pinned to `HopWay-Static` (with UDP blocked) inside Mihomo,
@@ -399,6 +411,30 @@ pub fn geodata_status(app_data_dir: &Path) -> (bool, Vec<String>) {
         }
     }
     (present.len() == MRS_FILES.len(), present)
+}
+
+/// Returns true if any official MRS ruleset is missing or older than `max_age_secs`.
+pub fn geodata_needs_refresh(app_data_dir: &Path, max_age_secs: u64) -> bool {
+    let (ready, _) = geodata_status(app_data_dir);
+    if !ready {
+        return true;
+    }
+    let dir = geodata_dir(app_data_dir);
+    let now = std::time::SystemTime::now();
+    for (name, _) in MRS_FILES {
+        let Ok(meta) = fs::metadata(dir.join(name)) else {
+            return true;
+        };
+        let Ok(mtime) = meta.modified() else {
+            return true;
+        };
+        match now.duration_since(mtime) {
+            Ok(age) if age.as_secs() >= max_age_secs => return true,
+            Err(_) => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Generate a complete, leak-hardened, dual-listener Mihomo configuration YAML.
@@ -1796,5 +1832,44 @@ mod tests {
             .iter().filter_map(Value::as_str).collect();
         assert!(!rules.iter().any(|r| r.contains("geosite-cn")));
         assert_eq!(rules.last().copied(), Some("MATCH,HopWay-Static"));
+    }
+
+    #[test]
+    fn wechat_processes_and_media_domains_bypass_tun_ipv6_and_fake_ip() {
+        let mut cfg = HopWayConfig::default();
+        cfg.tun_enabled = true;
+        let tmp = tempfile::tempdir().unwrap();
+        let yaml = generate_config_yaml(&cfg, tmp.path(), "test-secret").unwrap();
+        let doc: Value = serde_yaml::from_str(&yaml).unwrap();
+
+        let rules: Vec<&str> = doc.get("rules").unwrap().as_sequence().unwrap()
+            .iter().filter_map(Value::as_str).collect();
+        let wx_pos = rules.iter().position(|r| *r == "PROCESS-NAME,WeChat.exe,DIRECT").unwrap();
+        let wx4_pos = rules.iter().position(|r| *r == "PROCESS-NAME,Weixin.exe,DIRECT").unwrap();
+        let stun_pos = rules.iter().position(|r| *r == "AND,((NETWORK,UDP),(DOMAIN-KEYWORD,stun)),REJECT").unwrap();
+        assert!(wx_pos < stun_pos && wx4_pos < stun_pos);
+
+        // `fake-ip-filter` is only emitted when TUN is active (requires elevation in unit tests).
+        let policy = doc.get("dns").unwrap().get("nameserver-policy").unwrap().as_mapping().unwrap();
+        assert!(policy.contains_key(&Value::String("+.qpic.cn".into())));
+        assert!(policy.contains_key(&Value::String("+.weixin.qq.com".into())));
+        if let Some(fake_filter) = doc.get("dns").unwrap().get("fake-ip-filter").and_then(Value::as_sequence) {
+            let filters: Vec<&str> = fake_filter.iter().filter_map(Value::as_str).collect();
+            assert!(filters.contains(&"+.qpic.cn"));
+            assert!(filters.contains(&"+.weixin.qq.com"));
+        }
+    }
+
+    #[test]
+    fn geodata_needs_refresh_detects_missing_and_fresh_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(geodata_needs_refresh(tmp.path(), 7 * 86400));
+
+        let gdir = geodata_dir(tmp.path());
+        fs::create_dir_all(&gdir).unwrap();
+        for (name, _) in MRS_FILES {
+            fs::write(gdir.join(name), b"mrs-stub").unwrap();
+        }
+        assert!(!geodata_needs_refresh(tmp.path(), 7 * 86400));
     }
 }
