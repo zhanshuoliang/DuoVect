@@ -6,6 +6,9 @@
   <title>DuoVect — 清晰可控的多跳网络</title>
   <meta name="description" content="DuoVect chains fast relay nodes into a dedicated static exit with a fail-closed Rust watchdog, AI Cage isolation, WebDAV HWP1 sync, and localhost CLI API." />
   <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <script>
     (() => {
@@ -22,78 +25,148 @@
         <img class="brand-lockup light-only" src="assets/title-on-light.svg" alt="DuoVect" width="112" height="28" />
         <img class="brand-lockup dark-only" src="assets/title-on-dark.svg" alt="DuoVect" width="112" height="28" />
       </a>
-      <div class="nav-right">
-        <a class="nav-links-text" href="docs/" data-i18n="nav.docs">文档</a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-links-text" href="#features" data-i18n="nav.features">特性</a>
         <a class="nav-links-text" href="#download" data-i18n="nav.download">下载</a>
-        <a class="nav-links-text" href="https://github.com/zhanshuoliang/DuoVect" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="nav-links-text" href="docs/" data-i18n="nav.docs">文档</a>
         <div class="nav-utils">
+          <a id="gh-star-btn" class="github-star-btn" href="https://github.com/zhanshuoliang/DuoVect" target="_blank" rel="noopener noreferrer" aria-label="Star DuoVect on GitHub">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            <span>Star</span>
+            <span id="gh-star-count" class="gh-star-count mono" hidden>0</span>
+          </a>
           <button id="lang-toggle" class="util-btn" type="button" aria-label="Switch language">EN</button>
           <button id="theme-toggle" class="util-btn" type="button" aria-label="Toggle theme">☾</button>
         </div>
-      </div>
+      </nav>
     </div>
   </header>
 
   <main id="top" class="wrap">
+    <!-- Hero -->
     <section class="hero">
       <h1 data-i18n="hero.title">清晰可控的多跳网络。</h1>
-      <p class="hero-lead" data-i18n="hero.lead">
-        高速中转串联固定静态出口。链路异常即刻熔断，绝不回退直连，专为追求纯净 IP 的工作流而生。
+      <p class="hero-sub" data-i18n-html="hero.lead">
+        高速中转串联固定静态出口，链路异常即刻熔断，绝不回退直连。<br />
+        专为追求纯净 IP 的开发与 AI 工作流而设计。
       </p>
       <div class="hero-actions">
-        <a id="hero-dl-btn" class="btn-primary" href="#download">下载 DuoVect v4.31.0</a>
-        <a class="hero-link" href="docs/" data-i18n="hero.docsLink">查看文档 →</a>
+        <a id="hero-dl-btn" class="btn btn-dark" href="#download">下载 DuoVect v4.27.0</a>
+        <a class="btn btn-outline" href="docs/" data-i18n="hero.docsBtn">查看文档</a>
       </div>
     </section>
 
-    <div class="shot-frame">
-      <img class="light-only" src="assets/app-light.png" alt="DuoVect Desktop Light UI" />
-      <img class="dark-only" src="assets/app-dark.png" alt="DuoVect Desktop Dark UI" />
-    </div>
-
-    <section class="features-grid">
-      <div class="feature-cell">
-        <div class="feature-num mono">01</div>
-        <div class="feature-title" data-i18n="f1.title">多跳静态出口</div>
-        <p class="feature-text" data-i18n="f1.body">任意 Clash / Base64 订阅作为第一跳，第二跳严格绑定你的独享 SOCKS5 / HTTP 静态住宅节点，由 Rust 门卫实时校验出口 IP。</p>
+    <!-- Surge Studio Pedestal + Notion Tabs -->
+    <section>
+      <div class="showcase-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="light" data-i18n="tab.light">浅色界面</button>
+        <button type="button" class="tab-btn" data-tab="dark" data-i18n="tab.dark">深色界面</button>
       </div>
-      <div class="feature-cell">
-        <div class="feature-num mono">02</div>
-        <div class="feature-title" data-i18n="f2.title">AI Cage 隔离启动</div>
-        <p class="feature-text" data-i18n="f2.body">在门卫代理与对齐时区环境下启动 Claude、Antigravity、Codex、Devin 和受保护终端；Android 端原生 VpnService 实现分应用护航。</p>
-      </div>
-      <div class="feature-cell">
-        <div class="feature-num mono">03</div>
-        <div class="feature-title" data-i18n="f3.title">路径追踪与休眠自愈</div>
-        <p class="feature-text" data-i18n="f3.body">输入域名查看命中规则与逐跳耗时，实时连接一键加入直连白名单。系统休眠唤醒后自动刷新 DNS 并重新核验出口。</p>
-      </div>
-      <div class="feature-cell">
-        <div class="feature-num mono">04</div>
-        <div class="feature-title" data-i18n="f4.title">轻量常驻与加密同步</div>
-        <p class="feature-text" data-i18n="f4.body">关闭主窗口释放 WebView2 内存，保留托盘与内核运行。支持标准 WebDAV 加密同步（HWP1）和只读本地 CLI 接口。</p>
+      <div class="pedestal" id="pedestal">
+        <div class="win-frame">
+          <img id="hero-shot" src="assets/app-light.png" alt="DuoVect Desktop UI" />
+        </div>
       </div>
     </section>
 
-    <section id="download" class="download-band">
-      <div class="dl-top">
-        <div>
-          <h2 data-i18n="dl.title">获取 DuoVect</h2>
-          <p id="dl-meta" data-i18n="dl.sub">100% 本地运行 · 零账号 · 开源免费</p>
+    <!-- 3 Alternating Feature Stories -->
+    <section id="features" class="stories">
+      <!-- Story 1 -->
+      <div class="story">
+        <div class="story-copy">
+          <h2 data-i18n="s1.title">多跳串联，异常即刻熔断。</h2>
+          <p data-i18n="s1.body">第一跳使用你现有的 Clash / Base64 订阅中转，第二跳严格锁定独享 SOCKS5 / HTTP 静态住宅出口。出口 IP 漂移或链路中断时，Rust 门卫会立刻切断连接。</p>
+          <ul class="story-points">
+            <li data-i18n="s1.p1">出口 IP 实时验对，绝不静默回退直连</li>
+            <li data-i18n="s1.p2">中转失联自动测速换线并刷新订阅</li>
+            <li data-i18n="s1.p3">内置域名路径追踪与防泄漏体检</li>
+          </ul>
         </div>
-        <div class="dl-buttons">
-          <a id="dl-win" class="dl-btn" data-os="windows" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Win64.exe">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5L10.5 4.4v7.1H3V5.5zm8.6-1.3L21 2.8v8.7h-9.4V4.2zM3 12.6h7.5v7.1L3 18.6v-6zm8.6 0H21v8.6l-9.4-1.3v-7.3z"/></svg>
-            <span>Windows</span>
-          </a>
-          <a id="dl-mac" class="dl-btn" data-os="macos" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-macOS-arm64.dmg">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.7 13.1c0-2.1 1.7-3.1 1.8-3.2-1-1.5-2.6-1.7-3.1-1.7-1.3-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.9-.8-1.5 0-2.9.9-3.6 2.2-1.6 2.7-.4 6.7 1.1 8.9.7 1.1 1.6 2.2 2.8 2.2 1.1 0 1.5-.7 2.9-.7 1.3 0 1.7.7 2.9.7 1.2 0 2-1.1 2.7-2.2.9-1.3 1.2-2.5 1.2-2.6-.1 0-2.5-1-2.5-3.6zM14.4 6.6c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.6.6-1.1 1.7-.9 2.6 1 .1 2-.5 2.6-1.2z"/></svg>
-            <span>macOS</span>
-          </a>
-          <a id="dl-and" class="dl-btn" data-os="android" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Android-arm64.apk">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 0 0-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67a.643.643 0 0 0-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
-            <span>Android</span>
-          </a>
+        <div class="media-tile green">
+          <div class="crop-frame">
+            <img class="light-only" src="assets/crop-map-light.png" alt="DuoVect Two-Hop Map Detail" />
+            <img class="dark-only" src="assets/crop-map-dark.png" alt="DuoVect Two-Hop Map Detail" />
+          </div>
         </div>
+      </div>
+
+      <!-- Story 2 -->
+      <div class="story reverse">
+        <div class="media-tile slate">
+          <div class="crop-frame">
+            <img class="light-only" src="assets/crop-cage-light.png" alt="DuoVect AI Cage Launchers Detail" />
+            <img class="dark-only" src="assets/crop-cage-dark.png" alt="DuoVect AI Cage Launchers Detail" />
+          </div>
+        </div>
+        <div class="story-copy">
+          <h2 data-i18n="s2.title">AI Cage 独立环境启动。</h2>
+          <p data-i18n="s2.body">在独立门卫代理与对齐的时区、语言环境下，一键启动 Claude、Antigravity、Codex、Devin 或受保护终端，避免日常代理误操作污染账号环境。</p>
+          <ul class="story-points">
+            <li data-i18n="s2.p1">桌面端支持自定义应用与直连白名单</li>
+            <li data-i18n="s2.p2">Android 原生 VpnService 分应用护航</li>
+            <li data-i18n="s2.p3">贴边半隐小组件与系统托盘快捷切换</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Story 3 -->
+      <div class="story">
+        <div class="story-copy">
+          <h2 data-i18n="s3.title">为长期后台运行而打磨。</h2>
+          <p data-i18n="s3.body">从内存释放、休眠唤醒自愈到加密云同步和只读脚本接口，每一个细节都围绕“稳定跑在后台、随时可控”设计。</p>
+        </div>
+        <div class="media-tile warm">
+          <div class="spec-sheet">
+            <div class="spec-row">
+              <div>
+                <div class="spec-name" data-i18n="spec.r1t">轻量常驻模式</div>
+                <div class="spec-desc" data-i18n="spec.r1d">关闭窗口销毁 WebView2，保留内核与门卫护航</div>
+              </div>
+              <span class="spec-tag">Desktop</span>
+            </div>
+            <div class="spec-row">
+              <div>
+                <div class="spec-name" data-i18n="spec.r2t">WebDAV 加密同步</div>
+                <div class="spec-desc" data-i18n="spec.r2d">端到端加密种子（HWP1），凭据仅留本机</div>
+              </div>
+              <span class="spec-tag mono">HWP1</span>
+            </div>
+            <div class="spec-row">
+              <div>
+                <div class="spec-name" data-i18n="spec.r3t">休眠唤醒自愈</div>
+                <div class="spec-desc" data-i18n="spec.r3d">唤醒自动刷新 DNS、失效缓存并重新核验出口</div>
+              </div>
+              <span class="spec-tag">Auto</span>
+            </div>
+            <div class="spec-row">
+              <div>
+                <div class="spec-name" data-i18n="spec.r4t">本地只读 API 与 CLI</div>
+                <div class="spec-desc" data-i18n="spec.r4d">提供 --status / --probe / --trace 供脚本调用</div>
+              </div>
+              <span class="spec-tag mono">:19098</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download Section -->
+    <section id="download" class="download-section">
+      <h2 data-i18n="dl.title">开始使用 DuoVect</h2>
+      <p class="download-sub" data-i18n="dl.sub">100% 本地运行 · 零账号 · 开源免费</p>
+      <div class="dl-row">
+        <a id="dl-win" class="dl-btn" data-os="windows" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Win64.exe">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5L10.5 4.4v7.1H3V5.5zm8.6-1.3L21 2.8v8.7h-9.4V4.2zM3 12.6h7.5v7.1L3 18.6v-6zm8.6 0H21v8.6l-9.4-1.3v-7.3z"/></svg>
+          <span>Windows</span>
+        </a>
+        <a id="dl-mac" class="dl-btn" data-os="macos" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-macOS-arm64.dmg">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.7 13.1c0-2.1 1.7-3.1 1.8-3.2-1-1.5-2.6-1.7-3.1-1.7-1.3-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.9-.8-1.5 0-2.9.9-3.6 2.2-1.6 2.7-.4 6.7 1.1 8.9.7 1.1 1.6 2.2 2.8 2.2 1.1 0 1.5-.7 2.9-.7 1.3 0 1.7.7 2.9.7 1.2 0 2-1.1 2.7-2.2.9-1.3 1.2-2.5 1.2-2.6-.1 0-2.5-1-2.5-3.6zM14.4 6.6c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.6.6-1.1 1.7-.9 2.6 1 .1 2-.5 2.6-1.2z"/></svg>
+          <span>macOS</span>
+        </a>
+        <a id="dl-and" class="dl-btn" data-os="android" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Android-arm64.apk">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 0 0-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67a.643.643 0 0 0-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
+          <span>Android</span>
+        </a>
       </div>
       <details class="sha-fold" id="dl-checksums" hidden>
         <summary data-i18n="dl.checksums">SHA-256 校验和</summary>
@@ -109,7 +182,7 @@
   <footer class="site-footer">
     <div class="wrap foot">
       <span data-i18n="footer.tagline">DuoVect · 清晰可控的多跳网络</span>
-      <div class="foot-right">
+      <div class="foot-links">
         <a href="docs/" data-i18n="nav.docs">文档</a>
         <a href="https://github.com/zhanshuoliang/DuoVect/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">全部版本</a>
         <a href="https://github.com/zhanshuoliang/DuoVect/blob/main/NOTICE" target="_blank" rel="noopener noreferrer">NOTICE</a>
