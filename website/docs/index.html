@@ -1,109 +1,102 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DuoVect Docs — 文档中心</title>
-  <meta name="description" content="DuoVect documentation covering Two-Hop Fail-Closed architecture, AI Cage, WebDAV HWP1 sync, local Agent CLI API, and Android APK verification." />
+  <title>DuoVect 文档中心</title>
+  <meta name="description" content="DuoVect documentation: multi-hop architecture, AI Cage, WebDAV HWP1 sync, lightweight mode, local Agent CLI API, and Android APK signing verification." />
   <link rel="icon" type="image/png" href="../assets/favicon.png" />
   <link rel="stylesheet" href="../styles.css" />
   <script>
     (() => {
       const p = new URLSearchParams(location.search).get("theme");
       const saved = localStorage.getItem("dv_site_theme");
-      const t = p === "light" || p === "dark" ? p : (saved || "dark");
-      document.documentElement.dataset.theme = t;
+      document.documentElement.dataset.theme = p === "dark" || p === "light" ? p : (saved || "light");
     })();
   </script>
 </head>
 <body>
   <header class="site-header">
-    <div class="container nav-inner">
+    <div class="wrap nav">
       <a href="../" aria-label="DuoVect">
-        <img class="brand-lockup dark-only" src="../assets/title-on-dark.svg" alt="DuoVect" width="112" height="28" />
         <img class="brand-lockup light-only" src="../assets/title-on-light.svg" alt="DuoVect" width="112" height="28" />
+        <img class="brand-lockup dark-only" src="../assets/title-on-dark.svg" alt="DuoVect" width="112" height="28" />
       </a>
-      <nav class="nav-links" aria-label="Primary">
-        <a href="../#features" data-i18n="nav.features">核心能力</a>
-        <a href="../#download" data-i18n="nav.download">下载</a>
-        <a href="./" class="active" data-i18n="nav.docs">文档</a>
-        <a href="../#faq" data-i18n="nav.faq">FAQ</a>
-      </nav>
-      <div class="nav-actions">
-        <button id="lang-toggle" class="icon-pill" type="button" aria-label="Switch language">EN</button>
-        <button id="theme-toggle" class="icon-pill" type="button" aria-label="Toggle theme">☀</button>
-        <a class="icon-pill github-link" href="https://github.com/zhanshuoliang/DuoVect" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <div class="nav-right">
+        <a class="nav-links-text active" href="./" data-i18n="nav.docs">文档</a>
+        <a class="nav-links-text" href="../#download" data-i18n="nav.download">下载</a>
+        <a class="nav-links-text" href="https://github.com/zhanshuoliang/DuoVect" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <div class="nav-utils">
+          <button id="lang-toggle" class="util-btn" type="button" aria-label="Switch language">EN</button>
+          <button id="theme-toggle" class="util-btn" type="button" aria-label="Toggle theme">☾</button>
+        </div>
       </div>
     </div>
   </header>
 
-  <main class="container docs-layout">
+  <main class="wrap docs-layout">
     <aside class="docs-sidebar" aria-label="Documentation navigation">
       <div>
-        <div class="docs-nav-group-title" data-i18n="side.g1">入门</div>
-        <div class="docs-nav-list">
-          <a href="#quickstart" class="active" data-i18n="side.quickstart">3 步快速开始</a>
-          <a href="#architecture" data-i18n="side.arch">双跳与门卫原理</a>
-        </div>
+        <div class="docs-group-label" data-i18n="side.g1">入门</div>
+        <nav class="docs-nav">
+          <a href="#quickstart" class="active" data-i18n="side.quickstart">快速开始</a>
+          <a href="#architecture" data-i18n="side.arch">多跳与门卫原理</a>
+        </nav>
       </div>
       <div>
-        <div class="docs-nav-group-title" data-i18n="side.g2">核心功能</div>
-        <div class="docs-nav-list">
-          <a href="#webdav" data-i18n="side.webdav">WebDAV 加密同步 (HWP1)</a>
+        <div class="docs-group-label" data-i18n="side.g2">核心功能</div>
+        <nav class="docs-nav">
+          <a href="#webdav" data-i18n="side.webdav">WebDAV 加密同步</a>
           <a href="#lightweight" data-i18n="side.light">轻量模式与休眠自愈</a>
           <a href="#cli" data-i18n="side.cli">本地 API 与 CLI</a>
-        </div>
+        </nav>
       </div>
       <div>
-        <div class="docs-nav-group-title" data-i18n="side.g3">安全与兼容</div>
-        <div class="docs-nav-list">
+        <div class="docs-group-label" data-i18n="side.g3">安全与兼容</div>
+        <nav class="docs-nav">
           <a href="#verify" data-i18n="side.verify">签名校验与开源许可</a>
-        </div>
+        </nav>
       </div>
     </aside>
 
-    <article class="docs-content">
-      <div class="eyebrow" style="margin-bottom:14px;">
-        <span class="eyebrow-dot"></span>
-        <span data-i18n="docs.eyebrow">DuoVect 文档中心</span>
-      </div>
-      <h1 data-i18n="docs.title">从零配通你的 Fail-Closed 双跳护航</h1>
+    <article class="docs-main">
+      <h1 data-i18n="docs.title">DuoVect 文档</h1>
       <p class="docs-lead" data-i18n="docs.lead">
-        一份简洁、可复制执行的参考指南：涵盖双跳配置、WebDAV 加密云同步、轻量常驻模式与本地只读 Agent API。
+        多跳静态出口、Fail-Closed 门卫、WebDAV 加密同步与本地只读 CLI API 的简明参考。
       </p>
 
       <section id="quickstart" class="docs-section">
         <h2 data-i18n="docs.qsTitle">3 步快速开始</h2>
         <div class="docs-steps">
           <div class="docs-step">
-            <span class="step-num mono">1</span>
-            <h3 data-i18n="docs.s1t">导入 Hop 1 中转池</h3>
+            <span class="step-num mono">01</span>
+            <h3 data-i18n="docs.s1t">导入第一跳中转</h3>
             <p data-i18n="docs.s1b">支持任意 Clash YAML / Base64 机场订阅链接，自动拉取节点并启用延迟优选。</p>
           </div>
           <div class="docs-step">
-            <span class="step-num mono">2</span>
-            <h3 data-i18n="docs.s2t">绑定 Hop 2 静态出口</h3>
-            <p data-i18n="docs.s2b">填入你的独享 SOCKS5 / HTTP 静态住宅 ISP 节点，门卫自动锁定出口 IP。</p>
+            <span class="step-num mono">02</span>
+            <h3 data-i18n="docs.s2t">绑定第二跳出口</h3>
+            <p data-i18n="docs.s2b">填入你的独享 SOCKS5 / HTTP 静态住宅节点，门卫自动锁定出口 IP。</p>
           </div>
           <div class="docs-step">
-            <span class="step-num mono">3</span>
-            <h3 data-i18n="docs.s3t">从 AI Cage 启动</h3>
-            <p data-i18n="docs.s3b">一键在门卫代理（:17899）与对齐时区环境下启动 Claude、Codex、Antigravity。</p>
+            <span class="step-num mono">03</span>
+            <h3 data-i18n="docs.s3t">开启护航或隔离启动</h3>
+            <p data-i18n="docs.s3b">开启系统代理 / TUN，或通过 AI Cage 在独立门卫代理（:17899）与对齐时区下启动客户端。</p>
           </div>
         </div>
-        <div class="docs-callout" data-i18n-html="docs.callout">
-          <strong>升级提示：</strong>旧版 HopWay 用户直接覆盖或点击 OTA 更新即可，<code>com.kuaige.hopway</code>、<code>hopway-v2.dat</code> 与 Android 签名证书全部保持兼容。
+        <div class="docs-note" data-i18n-html="docs.note">
+          <strong>升级兼容：</strong>旧版 HopWay 用户直接覆盖或点击 OTA 更新即可，<code>com.kuaige.hopway</code>、<code>hopway-v2.dat</code> 与 Android 签名证书全部保持不变。
         </div>
       </section>
 
       <section id="architecture" class="docs-section">
-        <h2 data-i18n="docs.archTitle">双跳与门卫原理</h2>
-        <p data-i18n="docs.archBody">Hop 1 使用你的高速中转订阅池，Hop 2 锁死独享静态住宅 / ISP 出口。Rust Fail-Closed 门卫固定监听本机 127.0.0.1:17899，一旦检测到出口 IP 漂移或中转中断，立即切断连接并自动触发优选换线与订阅刷新，绝不回退直连。</p>
+        <h2 data-i18n="docs.archTitle">多跳与门卫原理</h2>
+        <p data-i18n="docs.archBody">Hop 1 使用你的高速中转订阅池，Hop 2 锁死独享静态住宅 / ISP 出口。Rust Fail-Closed 门卫固定监听本机 127.0.0.1:17899，一旦检测到出口 IP 漂移或中转中断，立即切断连接并触发优选换线与订阅刷新，绝不回退直连。</p>
       </section>
 
       <section id="webdav" class="docs-section">
-        <h2 data-i18n="docs.wdTitle">WebDAV 加密云同步 (HWP1)</h2>
-        <p data-i18n="docs.wdBody">在「设置 → 工具与更新」展开 WebDAV 面板，填写标准 WebDAV 服务器地址与应用密码即可跨设备同步加密种子。密码仅保存在系统安全区，绝不写入便携包或命令行参数（通过 curl --config - 标准输入传递）。</p>
+        <h2 data-i18n="docs.wdTitle">WebDAV 加密同步 (HWP1)</h2>
+        <p data-i18n="docs.wdBody">在「设置 → 工具与更新」展开 WebDAV 面板，填写标准 WebDAV 地址与应用密码即可跨设备同步加密种子。密码仅保存在系统安全区，绝不写入便携包或命令行参数（通过 curl --config - 标准输入传递）。</p>
       </section>
 
       <section id="lightweight" class="docs-section">
@@ -114,7 +107,7 @@
       <section id="cli" class="docs-section">
         <h2 data-i18n="docs.cliTitle">本地只读 API 与 CLI</h2>
         <p data-i18n="docs.cliBody">桌面端运行期间，会在 127.0.0.1:19098（controller_port + 1）暴露零敏感信息的只读状态接口，供脚本和 AI Agent 查询。</p>
-        <div class="code-card">
+        <div class="code-box">
           <div class="code-head mono">
             <span>PowerShell / Terminal</span>
             <button type="button" class="copy-btn" data-copy-code="cli-code" data-i18n="common.copy">复制</button>
@@ -130,8 +123,8 @@ curl http://127.0.0.1:19098/status</code></pre>
 
       <section id="verify" class="docs-section">
         <h2 data-i18n="docs.verTitle">签名校验与开源许可</h2>
-        <p data-i18n="docs.verBody">官方 Android APK 的签名证书 SHA-256 指纹已公开在仓库根目录 release-signing-certificate.sha256。源码遵循 MIT 许可，品牌名称与 A 版 Logo 保护声明详见 NOTICE。</p>
-        <div class="code-card">
+        <p data-i18n="docs.verBody">官方 Android APK 的签名证书 SHA-256 指纹已公开在仓库根目录 release-signing-certificate.sha256。源码遵循 MIT 许可，品牌名称与 Logo 声明详见 NOTICE。</p>
+        <div class="code-box">
           <div class="code-head mono">
             <span>Android APK Signing Certificate SHA-256</span>
             <button type="button" class="copy-btn" data-copy-code="cert-code" data-i18n="common.copy">复制</button>
@@ -143,16 +136,13 @@ curl http://127.0.0.1:19098/status</code></pre>
   </main>
 
   <footer class="site-footer">
-    <div class="container footer-inner">
-      <div class="footer-brand">
-        <img src="../assets/mark-on-dark.svg" alt="" width="20" height="20" />
-        <span data-i18n="footer.tagline">DuoVect · 中转可达，出口锁定</span>
-      </div>
-      <div class="footer-links">
-        <a href="../" data-i18n="footer.home">返回首页</a>
-        <a href="https://github.com/zhanshuoliang/DuoVect/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.arch">架构源码</a>
+    <div class="wrap foot">
+      <span data-i18n="footer.tagline">DuoVect · 清晰可控的多跳网络</span>
+      <div class="foot-right">
+        <a href="../" data-i18n="footer.home">首页</a>
         <a href="https://github.com/zhanshuoliang/DuoVect/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">全部版本</a>
-        <span>MIT · Mihomo · Tauri 2</span>
+        <a href="https://github.com/zhanshuoliang/DuoVect/blob/main/NOTICE" target="_blank" rel="noopener noreferrer">NOTICE</a>
+        <span>MIT</span>
       </div>
     </div>
   </footer>
@@ -161,46 +151,44 @@ curl http://127.0.0.1:19098/status</code></pre>
     (() => {
       const DICT = {
         zh: {
-          "nav.features": "核心能力", "nav.download": "下载", "nav.docs": "文档", "nav.faq": "FAQ",
+          "nav.docs": "文档", "nav.download": "下载",
           "side.g1": "入门", "side.g2": "核心功能", "side.g3": "安全与兼容",
-          "side.quickstart": "3 步快速开始", "side.arch": "双跳与门卫原理", "side.webdav": "WebDAV 加密同步 (HWP1)",
+          "side.quickstart": "快速开始", "side.arch": "多跳与门卫原理", "side.webdav": "WebDAV 加密同步",
           "side.light": "轻量模式与休眠自愈", "side.cli": "本地 API 与 CLI", "side.verify": "签名校验与开源许可",
-          "docs.eyebrow": "DuoVect 文档中心",
-          "docs.title": "从零配通你的 Fail-Closed 双跳护航",
-          "docs.lead": "一份简洁、可复制执行的参考指南：涵盖双跳配置、WebDAV 加密云同步、轻量常驻模式与本地只读 Agent API。",
+          "docs.title": "DuoVect 文档",
+          "docs.lead": "多跳静态出口、Fail-Closed 门卫、WebDAV 加密同步与本地只读 CLI API 的简明参考。",
           "docs.qsTitle": "3 步快速开始",
-          "docs.s1t": "导入 Hop 1 中转池", "docs.s1b": "支持任意 Clash YAML / Base64 机场订阅链接，自动拉取节点并启用延迟优选。",
-          "docs.s2t": "绑定 Hop 2 静态出口", "docs.s2b": "填入你的独享 SOCKS5 / HTTP 静态住宅 ISP 节点，门卫自动锁定出口 IP。",
-          "docs.s3t": "从 AI Cage 启动", "docs.s3b": "一键在门卫代理（:17899）与对齐时区环境下启动 Claude、Codex、Antigravity。",
-          "docs.callout": "<strong>升级提示：</strong>旧版 HopWay 用户直接覆盖或点击 OTA 更新即可，<code>com.kuaige.hopway</code>、<code>hopway-v2.dat</code> 与 Android 签名证书全部保持兼容。",
-          "docs.archTitle": "双跳与门卫原理",
-          "docs.archBody": "Hop 1 使用你的高速中转订阅池，Hop 2 锁死独享静态住宅 / ISP 出口。Rust Fail-Closed 门卫固定监听本机 127.0.0.1:17899，一旦检测到出口 IP 漂移或中转中断，立即切断连接并自动触发优选换线与订阅刷新，绝不回退直连。",
-          "docs.wdTitle": "WebDAV 加密云同步 (HWP1)",
-          "docs.wdBody": "在「设置 → 工具与更新」展开 WebDAV 面板，填写标准 WebDAV 服务器地址与应用密码即可跨设备同步加密种子。密码仅保存在系统安全区，绝不写入便携包或命令行参数（通过 curl --config - 标准输入传递）。",
+          "docs.s1t": "导入第一跳中转", "docs.s1b": "支持任意 Clash YAML / Base64 机场订阅链接，自动拉取节点并启用延迟优选。",
+          "docs.s2t": "绑定第二跳出口", "docs.s2b": "填入你的独享 SOCKS5 / HTTP 静态住宅节点，门卫自动锁定出口 IP。",
+          "docs.s3t": "开启护航或隔离启动", "docs.s3b": "开启系统代理 / TUN，或通过 AI Cage 在独立门卫代理（:17899）与对齐时区下启动客户端。",
+          "docs.note": "<strong>升级兼容：</strong>旧版 HopWay 用户直接覆盖或点击 OTA 更新即可，<code>com.kuaige.hopway</code>、<code>hopway-v2.dat</code> 与 Android 签名证书全部保持不变。",
+          "docs.archTitle": "多跳与门卫原理",
+          "docs.archBody": "Hop 1 使用你的高速中转订阅池，Hop 2 锁死独享静态住宅 / ISP 出口。Rust Fail-Closed 门卫固定监听本机 127.0.0.1:17899，一旦检测到出口 IP 漂移或中转中断，立即切断连接并触发优选换线与订阅刷新，绝不回退直连。",
+          "docs.wdTitle": "WebDAV 加密同步 (HWP1)",
+          "docs.wdBody": "在「设置 → 工具与更新」展开 WebDAV 面板，填写标准 WebDAV 地址与应用密码即可跨设备同步加密种子。密码仅保存在系统安全区，绝不写入便携包或命令行参数（通过 curl --config - 标准输入传递）。",
           "docs.lwTitle": "轻量模式与休眠自愈",
           "docs.lwBody": "开启「轻量常驻模式」后，关闭或隐藏主窗口会销毁 WebView2 进程释放内存，同时保留托盘、Mihomo 内核与门卫后台运行；系统休眠唤醒后（墙钟跃迁 ≥ 25s）会自动刷新系统 DNS、失效 TUN 缓存并重新校验出口 IP。",
           "docs.cliTitle": "本地只读 API 与 CLI",
           "docs.cliBody": "桌面端运行期间，会在 127.0.0.1:19098（controller_port + 1）暴露零敏感信息的只读状态接口，供脚本和 AI Agent 查询。",
           "docs.verTitle": "签名校验与开源许可",
-          "docs.verBody": "官方 Android APK 的签名证书 SHA-256 指纹已公开在仓库根目录 release-signing-certificate.sha256。源码遵循 MIT 许可，品牌名称与 A 版 Logo 保护声明详见 NOTICE。",
+          "docs.verBody": "官方 Android APK 的签名证书 SHA-256 指纹已公开在仓库根目录 release-signing-certificate.sha256。源码遵循 MIT 许可，品牌名称与 Logo 声明详见 NOTICE。",
           "common.copy": "复制", "common.copied": "已复制",
-          "footer.tagline": "DuoVect · 中转可达，出口锁定", "footer.home": "返回首页", "footer.arch": "架构源码", "footer.releases": "全部版本",
+          "footer.tagline": "DuoVect · 清晰可控的多跳网络", "footer.home": "首页", "footer.releases": "全部版本",
         },
         en: {
-          "nav.features": "Features", "nav.download": "Download", "nav.docs": "Docs", "nav.faq": "FAQ",
+          "nav.docs": "Docs", "nav.download": "Download",
           "side.g1": "Getting Started", "side.g2": "Core Features", "side.g3": "Security & License",
-          "side.quickstart": "3-Step Quickstart", "side.arch": "Two-Hop Architecture", "side.webdav": "WebDAV Sync (HWP1)",
+          "side.quickstart": "Quickstart", "side.arch": "Multi-Hop Architecture", "side.webdav": "WebDAV Sync",
           "side.light": "Lightweight & Wake Recovery", "side.cli": "Local API & CLI", "side.verify": "Signing & License",
-          "docs.eyebrow": "DuoVect Documentation",
-          "docs.title": "Set up Fail-Closed two-hop protection in minutes",
-          "docs.lead": "A concise, copy-paste reference covering two-hop routing, encrypted WebDAV HWP1 sync, lightweight mode, and the localhost Agent API.",
+          "docs.title": "DuoVect Docs",
+          "docs.lead": "Concise reference for multi-hop static exits, Fail-Closed watchdog, encrypted WebDAV sync, and localhost CLI API.",
           "docs.qsTitle": "3-Step Quickstart",
-          "docs.s1t": "Import Hop 1 Relays", "docs.s1b": "Paste any Clash YAML or Base64 subscription link to fetch relay nodes with auto-failover.",
+          "docs.s1t": "Import Hop 1 Relays", "docs.s1b": "Paste any Clash YAML or Base64 subscription link to fetch relays with auto-failover.",
           "docs.s2t": "Bind Hop 2 Static Exit", "docs.s2b": "Add your dedicated SOCKS5 / HTTP residential ISP node. The gatekeeper pins its exit IP.",
-          "docs.s3t": "Launch via AI Cage", "docs.s3b": "Start Claude, Codex, and Antigravity with aligned timezone and gatekeeper proxy (:17899).",
-          "docs.callout": "<strong>Upgrade note:</strong> Legacy HopWay users upgrade in-place via OTA. <code>com.kuaige.hopway</code>, <code>hopway-v2.dat</code>, and the Android signing cert stay unchanged.",
-          "docs.archTitle": "Two-Hop Architecture",
-          "docs.archBody": "Hop 1 carries traffic over your relay pool while Hop 2 locks to a dedicated residential/ISP exit. The Rust Fail-Closed gatekeeper on 127.0.0.1:17899 cuts traffic instantly on IP drift or outage and triggers auto-failover without falling back direct.",
+          "docs.s3t": "Guard or Launch Isolated", "docs.s3b": "Enable system proxy / TUN, or launch apps via AI Cage with gatekeeper proxy (:17899) and aligned timezone.",
+          "docs.note": "<strong>Upgrade compatibility:</strong> Legacy HopWay users upgrade in-place via OTA. <code>com.kuaige.hopway</code>, <code>hopway-v2.dat</code>, and the Android signing cert stay unchanged.",
+          "docs.archTitle": "Multi-Hop Architecture",
+          "docs.archBody": "Hop 1 carries traffic over your relay pool while Hop 2 locks to a dedicated residential/ISP exit. The Rust Fail-Closed gatekeeper on 127.0.0.1:17899 cuts traffic instantly on IP drift or outage and triggers failover without falling back direct.",
           "docs.wdTitle": "WebDAV Encrypted Sync (HWP1)",
           "docs.wdBody": "Open Settings → Tools & Updates to configure a standard WebDAV URL and app password. Credentials stay local, are never exported into portable seeds, and are passed to curl via stdin (--config -).",
           "docs.lwTitle": "Lightweight Mode & Wake Recovery",
@@ -208,21 +196,21 @@ curl http://127.0.0.1:19098/status</code></pre>
           "docs.cliTitle": "Local Read-Only API & CLI",
           "docs.cliBody": "While running, the desktop app exposes a read-only, secret-free localhost API on 127.0.0.1:19098 (controller_port + 1) for scripts and AI agents.",
           "docs.verTitle": "Signing & License",
-          "docs.verBody": "Official Android APK certificate SHA-256 is published in release-signing-certificate.sha256. Source code is MIT-licensed; see NOTICE for brand and Variant A logo rules.",
+          "docs.verBody": "Official Android APK certificate SHA-256 is published in release-signing-certificate.sha256. Source code is MIT-licensed; see NOTICE for brand and logo rules.",
           "common.copy": "Copy", "common.copied": "Copied",
-          "footer.tagline": "DuoVect · Relay Fast, Exit Locked", "footer.home": "Home", "footer.arch": "Architecture", "footer.releases": "All Releases",
+          "footer.tagline": "DuoVect · Multi-hop networking, under control", "footer.home": "Home", "footer.releases": "Releases",
         }
       };
 
       let lang = localStorage.getItem("dv_site_lang") || (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en");
-      let theme = document.documentElement.dataset.theme || localStorage.getItem("dv_site_theme") || "dark";
+      let theme = document.documentElement.dataset.theme || localStorage.getItem("dv_site_theme") || "light";
       const t = (k) => (DICT[lang] && DICT[lang][k]) || DICT.zh[k] || k;
 
       const apply = () => {
         document.documentElement.dataset.theme = theme;
         document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
         document.getElementById("lang-toggle").textContent = lang === "zh" ? "EN" : "中文";
-        document.getElementById("theme-toggle").textContent = theme === "dark" ? "☀" : "☾";
+        document.getElementById("theme-toggle").textContent = theme === "light" ? "☾" : "☀";
         document.querySelectorAll("[data-i18n]").forEach((el) => {
           const k = el.getAttribute("data-i18n");
           if (k) el.textContent = t(k);
@@ -239,7 +227,7 @@ curl http://127.0.0.1:19098/status</code></pre>
         apply();
       });
       document.getElementById("theme-toggle").addEventListener("click", () => {
-        theme = theme === "dark" ? "light" : "dark";
+        theme = theme === "light" ? "dark" : "light";
         localStorage.setItem("dv_site_theme", theme);
         apply();
       });
@@ -254,7 +242,7 @@ curl http://127.0.0.1:19098/status</code></pre>
         });
       });
 
-      const navLinks = Array.from(document.querySelectorAll(".docs-nav-list a"));
+      const navLinks = Array.from(document.querySelectorAll(".docs-nav a"));
       navLinks.forEach((a) => {
         a.addEventListener("click", () => {
           navLinks.forEach((n) => n.classList.remove("active"));

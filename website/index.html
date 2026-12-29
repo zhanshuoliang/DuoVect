@@ -1,417 +1,107 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DuoVect — 静态出口锁死 · Fail-Closed 双跳护航</title>
-  <meta name="description" content="DuoVect chains a fast Hop 1 relay pool into your dedicated Hop 2 static residential ISP, guarded by a Fail-Closed Rust watchdog for Claude, ChatGPT, Codex and critical workloads." />
+  <title>DuoVect — 清晰可控的多跳网络</title>
+  <meta name="description" content="DuoVect chains fast relay nodes into a dedicated static exit with a fail-closed Rust watchdog, AI Cage isolation, WebDAV HWP1 sync, and localhost CLI API." />
   <link rel="icon" type="image/png" href="assets/favicon.png" />
   <link rel="stylesheet" href="styles.css" />
   <script>
     (() => {
       const p = new URLSearchParams(location.search).get("theme");
       const saved = localStorage.getItem("dv_site_theme");
-      const t = p === "light" || p === "dark" ? p : (saved || "dark");
-      document.documentElement.dataset.theme = t;
+      document.documentElement.dataset.theme = p === "dark" || p === "light" ? p : (saved || "light");
     })();
   </script>
 </head>
 <body>
   <header class="site-header">
-    <div class="container nav-inner">
+    <div class="wrap nav">
       <a href="#top" aria-label="DuoVect">
-        <img class="brand-lockup dark-only" src="assets/title-on-dark.svg" alt="DuoVect" width="112" height="28" />
         <img class="brand-lockup light-only" src="assets/title-on-light.svg" alt="DuoVect" width="112" height="28" />
+        <img class="brand-lockup dark-only" src="assets/title-on-dark.svg" alt="DuoVect" width="112" height="28" />
       </a>
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#features" data-i18n="nav.features">核心能力</a>
-        <a href="#compare" data-i18n="nav.compare">对比</a>
-        <a href="#download" data-i18n="nav.download">下载</a>
-        <a href="docs/" data-i18n="nav.docs">文档</a>
-        <a href="#faq" data-i18n="nav.faq">FAQ</a>
-      </nav>
-      <div class="nav-actions">
-        <button id="lang-toggle" class="icon-pill" type="button" aria-label="Switch language">EN</button>
-        <button id="theme-toggle" class="icon-pill" type="button" aria-label="Toggle theme">☀</button>
-        <a class="icon-pill github-link" href="https://github.com/zhanshuoliang/DuoVect" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <div class="nav-right">
+        <a class="nav-links-text" href="docs/" data-i18n="nav.docs">文档</a>
+        <a class="nav-links-text" href="#download" data-i18n="nav.download">下载</a>
+        <a class="nav-links-text" href="https://github.com/zhanshuoliang/DuoVect" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <div class="nav-utils">
+          <button id="lang-toggle" class="util-btn" type="button" aria-label="Switch language">EN</button>
+          <button id="theme-toggle" class="util-btn" type="button" aria-label="Toggle theme">☾</button>
+        </div>
       </div>
     </div>
   </header>
 
-  <main id="top">
-    <!-- Centered Editorial Hero -->
-    <section class="hero container">
-      <div class="eyebrow">
-        <span class="eyebrow-dot"></span>
-        <span id="hero-version" class="mono">v4.28.4</span>
-        <span class="eyebrow-sep">·</span>
-        <span data-i18n="hero.badgeOss">MIT 开源</span>
-        <span class="eyebrow-sep">·</span>
-        <span data-i18n="hero.badgeLocal">100% 本地运行 · 零账号</span>
-      </div>
-      <h1 class="hero-title" data-i18n-html="hero.title">把 AI 出口锁死在独享静态 ISP，<br/>绝不偷偷泄底。</h1>
+  <main id="top" class="wrap">
+    <section class="hero">
+      <h1 data-i18n="hero.title">清晰可控的多跳网络。</h1>
       <p class="hero-lead" data-i18n="hero.lead">
-        DuoVect 用高速 Hop 1 中转池串联你的 Hop 2 静态住宅出口，内置 Rust Fail-Closed 门卫：一旦出口 IP 漂移或中转中断，立即切断流量并自动优选换线。
+        高速中转串联固定静态出口。链路异常即刻熔断，绝不回退直连，专为追求纯净 IP 的工作流而生。
       </p>
-      <div class="hero-cta">
-        <a id="primary-download-btn" class="btn btn-primary" href="#download" data-i18n="hero.ctaDownload">立即下载最新版</a>
-        <a class="btn btn-ghost" href="docs/" data-i18n="hero.ctaDocs">阅读文档中心</a>
-      </div>
-      <div class="hero-submeta">
-        <span data-i18n="hero.metaPlatforms">支持 Windows · macOS · Android</span>
-        <span>·</span>
-        <span data-i18n="hero.metaUpgrade">原 HopWay 无缝原地升级</span>
-        <span>·</span>
-        <span data-i18n="hero.metaVerify">SHA-256 完整性校验</span>
+      <div class="hero-actions">
+        <a id="hero-dl-btn" class="btn-primary" href="#download">下载 DuoVect v4.27.0</a>
+        <a class="hero-link" href="docs/" data-i18n="hero.docsLink">查看文档 →</a>
       </div>
     </section>
 
-    <!-- Single Flagship Interactive Instrument Stage -->
-    <section class="stage-wrap container">
-      <div class="stage" id="stage" data-mode="open">
-        <div class="stage-topbar">
-          <div class="stage-lights"><span></span><span></span><span></span></div>
-          <div class="stage-title-bar">
-            <span>DuoVect · Two-Hop Fail-Closed Monitor</span>
-          </div>
-          <div class="stage-mode-switch" role="group" aria-label="Simulation mode">
-            <button type="button" class="mode-btn active" data-set-mode="open" data-i18n="stage.modeOpen">正常护航</button>
-            <button type="button" class="mode-btn danger" data-set-mode="tripped" data-i18n="stage.modeTrip">演练熔断</button>
-            <button type="button" class="mode-btn amber" data-set-mode="recovering" data-i18n="stage.modeRecover">休眠自愈</button>
-          </div>
-        </div>
+    <div class="shot-frame">
+      <img class="light-only" src="assets/app-light.png" alt="DuoVect Desktop Light UI" />
+      <img class="dark-only" src="assets/app-dark.png" alt="DuoVect Desktop Dark UI" />
+    </div>
 
-        <div class="stage-body">
-          <aside class="stage-hud">
-            <div>
-              <div class="hud-state-badge">
-                <span class="hud-dot"></span>
-                <span id="hud-state-text">STATIC EXIT LOCKED</span>
-              </div>
-              <div class="hud-ip mono" id="hud-ip">203.0.113.53</div>
-              <div class="hud-ip-sub" id="hud-ip-sub">Tokyo · Static Residential ISP · 42 ms</div>
-            </div>
-
-            <div class="hud-metrics">
-              <div class="hud-metric">
-                <div class="hud-metric-label" data-i18n="stage.mLeak">门卫泄露</div>
-                <div class="hud-metric-val ok mono" id="hud-leak">0 B</div>
-              </div>
-              <div class="hud-metric">
-                <div class="hud-metric-label" data-i18n="stage.mLat">Hop 1 延迟</div>
-                <div class="hud-metric-val amber mono" id="hud-latency">19 ms</div>
-              </div>
-              <div class="hud-metric">
-                <div class="hud-metric-label" data-i18n="stage.mVerify">校验状态</div>
-                <div class="hud-metric-val ok mono" id="hud-verify">2 / 2</div>
-              </div>
-              <div class="hud-metric">
-                <div class="hud-metric-label">AI Cage</div>
-                <div class="hud-metric-val mono">4 Ready</div>
-              </div>
-            </div>
-
-            <div class="hud-route">
-              <div class="route-row">
-                <span><span class="route-tag h1">H1</span>HK-BGP-02</span>
-                <span class="mono" style="color:var(--amber)">19 ms</span>
-              </div>
-              <div class="route-row">
-                <span><span class="route-tag h2">H2</span>Tokyo ISP</span>
-                <span class="mono" style="color:var(--emerald-bright)">Locked</span>
-              </div>
-            </div>
-          </aside>
-
-          <div class="stage-map">
-            <svg class="map-svg" viewBox="0 0 720 280" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Two-hop network topology">
-              <defs>
-                <linearGradient id="gradH1" x1="120" y1="185" x2="360" y2="215" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#38bdf8" />
-                  <stop offset="1" stop-color="#f59e0b" />
-                </linearGradient>
-                <linearGradient id="gradH2" x1="360" y1="215" x2="590" y2="92" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#f59e0b" />
-                  <stop offset="1" stop-color="#10b981" />
-                </linearGradient>
-                <filter id="glowG" x="-40%" y="-40%" width="180%" height="180%">
-                  <feGaussianBlur stdDeviation="5" result="b" />
-                  <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-                </filter>
-              </defs>
-
-              <!-- Faint continent silhouette dots -->
-              <g fill="rgba(127,145,140,0.22)">
-                <circle cx="95" cy="145" r="2.2"/><circle cx="115" cy="145" r="2.2"/><circle cx="135" cy="145" r="2.2"/><circle cx="155" cy="145" r="2.2"/>
-                <circle cx="105" cy="165" r="2.2"/><circle cx="125" cy="165" r="2.2"/><circle cx="145" cy="165" r="2.2"/><circle cx="165" cy="165" r="2.2"/>
-                <circle cx="115" cy="185" r="2.2"/><circle cx="135" cy="185" r="2.2"/><circle cx="155" cy="185" r="2.2"/>
-                <circle cx="315" cy="175" r="2.2"/><circle cx="335" cy="175" r="2.2"/><circle cx="355" cy="175" r="2.2"/><circle cx="375" cy="175" r="2.2"/><circle cx="395" cy="175" r="2.2"/>
-                <circle cx="325" cy="195" r="2.2"/><circle cx="345" cy="195" r="2.2"/><circle cx="365" cy="195" r="2.2"/><circle cx="385" cy="195" r="2.2"/>
-                <circle cx="335" cy="215" r="2.2"/><circle cx="355" cy="215" r="2.2"/><circle cx="375" cy="215" r="2.2"/>
-                <circle cx="525" cy="70" r="2.2"/><circle cx="545" cy="70" r="2.2"/><circle cx="565" cy="70" r="2.2"/><circle cx="585" cy="70" r="2.2"/><circle cx="605" cy="70" r="2.2"/>
-                <circle cx="535" cy="90" r="2.2"/><circle cx="555" cy="90" r="2.2"/><circle cx="575" cy="90" r="2.2"/><circle cx="595" cy="90" r="2.2"/><circle cx="615" cy="90" r="2.2"/>
-                <circle cx="545" cy="110" r="2.2"/><circle cx="565" cy="110" r="2.2"/><circle cx="585" cy="110" r="2.2"/><circle cx="605" cy="110" r="2.2"/>
-              </g>
-
-              <!-- Curved Hop 1 Arc -->
-              <path d="M 125 182 Q 240 120 355 204" stroke="url(#gradH1)" stroke-width="2.6" stroke-linecap="round" class="arc-dash" opacity="0.92"/>
-              <!-- Curved Hop 2 Arc -->
-              <path d="M 355 204 Q 470 90 582 90" stroke="url(#gradH2)" stroke-width="2.8" stroke-linecap="round" class="arc-dash arc-hop2"/>
-
-              <!-- Node: Local / AI Cage -->
-              <g>
-                <circle cx="125" cy="182" r="20" fill="rgba(56,189,248,0.12)" stroke="rgba(56,189,248,0.4)" stroke-width="1.2"/>
-                <circle cx="125" cy="182" r="6" fill="#38bdf8"/>
-                <rect x="64" y="210" width="122" height="24" rx="7" fill="rgba(17,22,27,0.9)" stroke="rgba(255,255,255,0.12)"/>
-                <text x="125" y="226" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="ui-monospace,monospace" font-weight="600">LOCAL · :17899</text>
-              </g>
-
-              <!-- Node: Hop 1 Relay -->
-              <g>
-                <circle cx="355" cy="204" r="24" fill="rgba(245,158,11,0.13)" stroke="rgba(245,158,11,0.48)" stroke-width="1.4"/>
-                <circle cx="355" cy="204" r="7" fill="#f59e0b" filter="url(#glowG)"/>
-                <rect x="285" y="236" width="140" height="24" rx="7" fill="rgba(17,22,27,0.9)" stroke="rgba(245,158,11,0.35)"/>
-                <text x="355" y="252" text-anchor="middle" fill="#fbbf24" font-size="11" font-family="ui-monospace,monospace" font-weight="600">HOP 1 · HK BGP</text>
-              </g>
-
-              <!-- Node: Hop 2 Static Exit -->
-              <g>
-                <circle class="node-hop2-ring" cx="582" cy="90" r="30" fill="rgba(16,185,129,0.13)" stroke="rgba(16,185,129,0.58)" stroke-width="1.6"/>
-                <circle class="node-hop2-ring" cx="582" cy="90" r="18" fill="none" stroke="rgba(16,185,129,0.35)" stroke-width="1"/>
-                <circle class="node-hop2-core" cx="582" cy="90" r="7.5" fill="#10b981" filter="url(#glowG)"/>
-                <rect x="506" y="34" width="152" height="24" rx="7" fill="rgba(17,22,27,0.92)" stroke="rgba(16,185,129,0.45)"/>
-                <text x="582" y="50" text-anchor="middle" fill="#34d399" font-size="11" font-family="ui-monospace,monospace" font-weight="600">HOP 2 · TOKYO ISP</text>
-              </g>
-
-              <!-- Blocked Badge (visible on tripped) -->
-              <g class="map-block-badge" style="opacity:0; transition:opacity 200ms ease">
-                <rect x="424" y="106" width="94" height="24" rx="12" fill="rgba(239,68,68,0.18)" stroke="#ef4444"/>
-                <text x="471" y="122" text-anchor="middle" fill="#f87171" font-size="11" font-family="ui-monospace,monospace" font-weight="700">BLOCKED</text>
-              </g>
-            </svg>
-
-            <div class="stage-console mono">
-              <span><span class="console-tag" id="console-tag">[gatekeeper]</span> <span id="console-msg">Static exit verified — Claude, Codex &amp; Antigravity flowing via Hop 2.</span></span>
-              <span style="color:var(--muted); white-space:nowrap;">127.0.0.1:17899</span>
-            </div>
-          </div>
-        </div>
+    <section class="features-grid">
+      <div class="feature-cell">
+        <div class="feature-num mono">01</div>
+        <div class="feature-title" data-i18n="f1.title">多跳静态出口</div>
+        <p class="feature-text" data-i18n="f1.body">任意 Clash / Base64 订阅作为第一跳，第二跳严格绑定你的独享 SOCKS5 / HTTP 静态住宅节点，由 Rust 门卫实时校验出口 IP。</p>
+      </div>
+      <div class="feature-cell">
+        <div class="feature-num mono">02</div>
+        <div class="feature-title" data-i18n="f2.title">AI Cage 隔离启动</div>
+        <p class="feature-text" data-i18n="f2.body">在门卫代理与对齐时区环境下启动 Claude、Antigravity、Codex、Devin 和受保护终端；Android 端原生 VpnService 实现分应用护航。</p>
+      </div>
+      <div class="feature-cell">
+        <div class="feature-num mono">03</div>
+        <div class="feature-title" data-i18n="f3.title">路径追踪与休眠自愈</div>
+        <p class="feature-text" data-i18n="f3.body">输入域名查看命中规则与逐跳耗时，实时连接一键加入直连白名单。系统休眠唤醒后自动刷新 DNS 并重新核验出口。</p>
+      </div>
+      <div class="feature-cell">
+        <div class="feature-num mono">04</div>
+        <div class="feature-title" data-i18n="f4.title">轻量常驻与加密同步</div>
+        <p class="feature-text" data-i18n="f4.body">关闭主窗口释放 WebView2 内存，保留托盘与内核运行。支持标准 WebDAV 加密同步（HWP1）和只读本地 CLI 接口。</p>
       </div>
     </section>
 
-    <!-- Bento Grid Features -->
-    <section id="features" class="section container">
-      <div class="section-head">
-        <div class="section-kicker">Architecture</div>
-        <h2 data-i18n="arch.title">每一项设计，只为「出口不飘、断连不泄」。</h2>
-        <p data-i18n="arch.sub">摒弃臃肿的策略树与纯文字说明，把关键能力做成可验证的工程护栏。</p>
-      </div>
-
-      <div class="bento">
-        <article class="bento-card span-7">
-          <div>
-            <h3 class="bento-title" data-i18n="arch.f1Title">双跳静态出口与 Fail-Closed 门卫</h3>
-            <p class="bento-desc" data-i18n="arch.f1Body">任意 Clash / Base64 机场订阅作为高速第一跳，直连独享 SOCKS5 / HTTP 静态住宅出口。Rust 门卫持续核验出口 IP，漂移或断连瞬间切断流量并自动优选换线。</p>
-          </div>
-          <div class="micro-guard">
-            <div>
-              <div class="micro-big-num mono">0 B</div>
-              <div class="micro-big-sub" data-i18n="arch.f1Metric">熔断瞬间对外泄露字节数</div>
-            </div>
-            <div class="micro-pills">
-              <span class="mini-pill ok" data-i18n="arch.f1Pill1">● 出口 IP 强绑定</span>
-              <span class="mini-pill amber" data-i18n="arch.f1Pill2">↻ 断连自动刷新订阅优选</span>
-              <span class="mini-pill" data-i18n="arch.f1Pill3">WebRTC / IPv6 封堵</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="bento-card span-5">
-          <div>
-            <h3 class="bento-title" data-i18n="arch.f2Title">AI Cage 隔离与受保护终端</h3>
-            <p class="bento-desc" data-i18n="arch.f2Body">一键在门卫代理、出口时区/语言对齐环境下启动主流 AI 客户端与 CLI 终端。</p>
-          </div>
-          <div class="micro-cage">
-            <div class="cage-chip"><span class="cage-icon cl">CL</span><span>Claude<span class="cage-sub">TZ Aligned</span></span></div>
-            <div class="cage-chip"><span class="cage-icon ag">AG</span><span>Antigravity<span class="cage-sub">TUN Guarded</span></span></div>
-            <div class="cage-chip"><span class="cage-icon cx">CX</span><span>Codex<span class="cage-sub">Exit Locked</span></span></div>
-            <div class="cage-chip"><span class="cage-icon dv">DV</span><span>Devin<span class="cage-sub">Fail-Closed</span></span></div>
-          </div>
-        </article>
-
-        <article class="bento-card span-5">
-          <div>
-            <h3 class="bento-title" data-i18n="arch.f3Title">路径追踪与实时一键加白</h3>
-            <p class="bento-desc" data-i18n="arch.f3Body">输入域名模拟命中规则与逐跳耗时；实时连接支持一键加入直连白名单并热重载。</p>
-          </div>
-          <div class="micro-trace">
-            <div class="trace-query mono">
-              <span>claude.ai</span>
-              <span style="color:var(--emerald-bright)">296 ms</span>
-            </div>
-            <div class="trace-steps">
-              <span class="trace-node">RULE: AI</span>
-              <span class="trace-arrow">→</span>
-              <span class="trace-node">HK-BGP-02</span>
-              <span class="trace-arrow">→</span>
-              <span class="trace-node hit">Tokyo ISP ✓</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="bento-card span-7">
-          <div>
-            <h3 class="bento-title" data-i18n="arch.f4Title">轻量常驻 · WebDAV 加密同步 · 本地 Agent CLI</h3>
-            <p class="bento-desc" data-i18n="arch.f4Body">关闭主窗口销毁 WebView2 释放内存；标准 WebDAV 端到端加密同步（HWP1）；提供只读本地 API 与命令行工具供脚本和 AI Agent 调用。</p>
-          </div>
-          <div class="micro-term mono">
-            <div><span class="term-prompt">$</span> duovect --status</div>
-            <div>{ <span class="term-key">"gateState"</span>: <span class="term-val">"open"</span>, <span class="term-key">"tunEnabled"</span>: <span class="term-val">true</span>, <span class="term-key">"apiPort"</span>: <span class="term-val">19098</span> }</div>
-            <div><span class="term-prompt">$</span> duovect --trace claude.ai</div>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- Comparison Table -->
-    <section id="compare" class="section container">
-      <div class="section-head">
-        <div class="section-kicker">Comparison</div>
-        <h2 data-i18n="cmp.title">普通代理客户端 vs. DuoVect</h2>
-      </div>
-      <div class="table-wrap">
-        <table class="compare-table">
-          <thead>
-            <tr>
-              <th data-i18n="cmp.colDim">维度</th>
-              <th data-i18n="cmp.colTrad">传统单跳代理客户端</th>
-              <th class="col-dv-head" data-i18n="cmp.colDv">DuoVect</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td data-i18n="cmp.r1d">出口 IP 稳定性</td>
-              <td><span class="cmp-icon-no">✕</span><span data-i18n="cmp.r1t">公共机房节点漂移，极易触发 AI 风控</span></td>
-              <td class="col-dv"><span class="cmp-icon-ok">✓</span><span data-i18n="cmp.r1v">强制锁死在独享静态住宅 / ISP 出口</span></td>
-            </tr>
-            <tr>
-              <td data-i18n="cmp.r2d">异常兜底机制</td>
-              <td><span class="cmp-icon-no">✕</span><span data-i18n="cmp.r2t">静默切换节点或回退直连泄底</span></td>
-              <td class="col-dv"><span class="cmp-icon-ok">✓</span><span data-i18n="cmp.r2v">Fail-Closed 门卫漂移瞬间切断 AI 流量</span></td>
-            </tr>
-            <tr>
-              <td data-i18n="cmp.r3d">中转故障恢复</td>
-              <td><span class="cmp-icon-no">✕</span><span data-i18n="cmp.r3t">需要手动排查并切换节点</span></td>
-              <td class="col-dv"><span class="cmp-icon-ok">✓</span><span data-i18n="cmp.r3v">出口感知换线 + 断连刷新订阅 + 休眠自愈</span></td>
-            </tr>
-            <tr>
-              <td data-i18n="cmp.r4d">跨端配置同步</td>
-              <td><span class="cmp-icon-no">✕</span><span data-i18n="cmp.r4t">明文 YAML 拷来拷去容易泄露凭据</span></td>
-              <td class="col-dv"><span class="cmp-icon-ok">✓</span><span data-i18n="cmp.r4v">WebDAV 加密同步 (HWP1)，凭据绝不导出</span></td>
-            </tr>
-            <tr>
-              <td data-i18n="cmp.r5d">可观测与脚本化</td>
-              <td><span class="cmp-icon-no">✕</span><span data-i18n="cmp.r5t">翻阅原始内核日志猜原因</span></td>
-              <td class="col-dv"><span class="cmp-icon-ok">✓</span><span data-i18n="cmp.r5v">内置路径追踪、防泄漏体检与本地 CLI API</span></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- Download Section -->
-    <section id="download" class="section container">
-      <div class="section-head">
-        <div class="section-kicker">Download</div>
-        <h2 data-i18n="dl.title">下载 DuoVect</h2>
-        <p data-i18n="dl.sub">所有安装包直接来自 GitHub Releases，支持 SHA-256 校验与无感 OTA 升级。</p>
-      </div>
-      <div class="download-grid">
-        <div class="dl-card" data-os="windows">
-          <span class="dl-badge" data-i18n="dl.recommended">推荐</span>
-          <div class="dl-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5L10.5 4.4v7.1H3V5.5zm8.6-1.3L21 2.8v8.7h-9.4V4.2zM3 12.6h7.5v7.1L3 18.6v-6zm8.6 0H21v8.6l-9.4-1.3v-7.3z"/></svg>
-          </div>
-          <div class="dl-os">Windows</div>
-          <div class="dl-arch mono">x86_64 · Win 10 / 11</div>
-          <div class="dl-specs" id="dl-meta-win" data-i18n="dl.metaWin">单文件绿色版 · 免安装 · 支持免 UAC 提权自启</div>
-          <a id="dl-link-win" class="btn btn-primary" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Win64.exe" data-i18n="dl.btnWin">下载 HopWay-Win64.exe</a>
-          <div class="dl-sha-row mono">
-            <span id="sha-win">SHA-256: —</span>
-            <button type="button" class="sha-copy-btn" data-copy-target="sha-win" data-i18n="common.copy">复制</button>
-          </div>
+    <section id="download" class="download-band">
+      <div class="dl-top">
+        <div>
+          <h2 data-i18n="dl.title">获取 DuoVect</h2>
+          <p id="dl-meta" data-i18n="dl.sub">100% 本地运行 · 原 HopWay 无缝原地升级 · SHA-256 校验</p>
         </div>
-
-        <div class="dl-card" data-os="macos">
-          <span class="dl-badge" data-i18n="dl.recommended">推荐</span>
-          <div class="dl-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M16.7 13.1c0-2.1 1.7-3.1 1.8-3.2-1-1.5-2.6-1.7-3.1-1.7-1.3-.1-2.6.8-3.3.8-.7 0-1.7-.8-2.9-.8-1.5 0-2.9.9-3.6 2.2-1.6 2.7-.4 6.7 1.1 8.9.7 1.1 1.6 2.2 2.8 2.2 1.1 0 1.5-.7 2.9-.7 1.3 0 1.7.7 2.9.7 1.2 0 2-1.1 2.7-2.2.9-1.3 1.2-2.5 1.2-2.6-.1 0-2.5-1-2.5-3.6zM14.4 6.6c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.6.6-1.1 1.7-.9 2.6 1 .1 2-.5 2.6-1.2z"/></svg>
-          </div>
-          <div class="dl-os">macOS</div>
-          <div class="dl-arch mono">Apple Silicon · arm64</div>
-          <div class="dl-specs" id="dl-meta-mac" data-i18n="dl.metaMac">DMG 安装包 · 支持系统托盘与 OTA 升级</div>
-          <a id="dl-link-mac" class="btn btn-ghost" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-macOS-arm64.dmg" data-i18n="dl.btnMac">下载 macOS-arm64.dmg</a>
-          <div class="dl-sha-row mono">
-            <span id="sha-mac">SHA-256: —</span>
-            <button type="button" class="sha-copy-btn" data-copy-target="sha-mac" data-i18n="common.copy">复制</button>
-          </div>
-        </div>
-
-        <div class="dl-card" data-os="android">
-          <span class="dl-badge" data-i18n="dl.recommended">推荐</span>
-          <div class="dl-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 0 0-.83.22l-1.88 3.24a11.463 11.463 0 0 0-8.94 0L5.65 5.67a.643.643 0 0 0-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
-          </div>
-          <div class="dl-os">Android</div>
-          <div class="dl-arch mono">arm64-v8a · Android 8–17</div>
-          <div class="dl-specs" id="dl-meta-and" data-i18n="dl.metaAnd">原生 VpnService · 分应用专属护航与省电档位</div>
-          <a id="dl-link-and" class="btn btn-ghost" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Android-arm64.apk" data-i18n="dl.btnAnd">下载 Android-arm64.apk</a>
-          <div class="dl-sha-row mono">
-            <span id="sha-and">SHA-256: —</span>
-            <button type="button" class="sha-copy-btn" data-copy-target="sha-and" data-i18n="common.copy">复制</button>
-          </div>
+        <div class="dl-buttons">
+          <a id="dl-win" class="dl-btn" data-os="windows" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Win64.exe">Windows (.exe)</a>
+          <a id="dl-mac" class="dl-btn" data-os="macos" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-macOS-arm64.dmg">macOS (.dmg)</a>
+          <a id="dl-and" class="dl-btn" data-os="android" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Android-arm64.apk">Android (.apk)</a>
         </div>
       </div>
-    </section>
-
-    <!-- FAQ -->
-    <section id="faq" class="section container">
-      <div class="section-head">
-        <div class="section-kicker">FAQ</div>
-        <h2 data-i18n="faq.title">常见问题</h2>
-      </div>
-      <div class="faq-list">
-        <details open>
-          <summary data-i18n="faq.q1">DuoVect 会上传我的订阅、静态出口或上网流量吗？</summary>
-          <p data-i18n="faq.a1">绝不会。100% 本地运行，无任何云端账号或遥测；所有订阅与静态出口凭据均使用操作系统原生加密机制（Windows DPAPI / macOS Keychain / Android 沙盒）保存。</p>
-        </details>
-        <details>
-          <summary data-i18n="faq.q2">旧版 HopWay 用户升级到 DuoVect 会丢失配置吗？</summary>
-          <p data-i18n="faq.a2">不会。底层应用标识（com.kuaige.hopway）、加密配置文件（hopway-v2.dat）与 Android 签名证书完全保留，支持原地无缝 OTA 升级。</p>
-        </details>
-        <details>
-          <summary data-i18n="faq.q3">Windows 开启 TUN 模式后如何避免每次登录弹 UAC？</summary>
-          <p data-i18n="faq.a3">先以管理员身份运行一次 DuoVect，再在「设置 → 通用 → Windows 免 UAC 提权自启」打开开关，系统计划任务将在后续登录时静默以管理员权限启动。</p>
-        </details>
-        <details>
-          <summary data-i18n="faq.q4">如何构建源码或自定义 OTA 更新源？</summary>
-          <p data-i18n="faq.a4">详见仓库 docs/DEVELOPMENT.md。桌面端与移动端均支持在「设置 → 工具与更新」中填写自定义的 latest.json 镜像地址。</p>
-        </details>
+      <div class="dl-checksums mono" id="dl-checksums" hidden>
+        <span class="sha-item" id="row-win" hidden>Win SHA-256: <span id="sha-win-short"></span> <button type="button" class="sha-copy" data-copy="win" data-i18n="common.copy">复制</button></span>
+        <span class="sha-item" id="row-mac" hidden>Mac SHA-256: <span id="sha-mac-short"></span> <button type="button" class="sha-copy" data-copy="mac" data-i18n="common.copy">复制</button></span>
+        <span class="sha-item" id="row-and" hidden>APK SHA-256: <span id="sha-and-short"></span> <button type="button" class="sha-copy" data-copy="and" data-i18n="common.copy">复制</button></span>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="container footer-inner">
-      <div class="footer-brand">
-        <img src="assets/mark-on-dark.svg" alt="" width="20" height="20" />
-        <span data-i18n="footer.tagline">DuoVect · 中转可达，出口锁定</span>
-      </div>
-      <div class="footer-links">
-        <a href="docs/" data-i18n="footer.docs">文档中心</a>
+    <div class="wrap foot">
+      <span data-i18n="footer.tagline">DuoVect · 清晰可控的多跳网络</span>
+      <div class="foot-right">
+        <a href="docs/" data-i18n="nav.docs">文档</a>
         <a href="https://github.com/zhanshuoliang/DuoVect/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">全部版本</a>
         <a href="https://github.com/zhanshuoliang/DuoVect/blob/main/NOTICE" target="_blank" rel="noopener noreferrer">NOTICE</a>
-        <span>MIT · Mihomo · Tauri 2</span>
+        <span>MIT</span>
       </div>
     </div>
   </footer>
