@@ -282,6 +282,7 @@ export function App() {
   const [otaChecking, setOtaChecking] = useState(false);
   const [otaInstalling, setOtaInstalling] = useState(false);
   const [otaUrlInput, setOtaUrlInput] = useState("");
+  const [dismissedOtaVersion, setDismissedOtaVersion] = useState("");
 
   // Proxies search/filter & latency
   const [searchText, setSearchText] = useState("");
@@ -648,10 +649,16 @@ export function App() {
         }
       }).then((u) => { if (disposed) u(); else unsubs.push(u); });
     }
-    window.addEventListener("focus", refresh);
+    const onWindowFocus = () => {
+      refresh();
+      if (!widgetView) {
+        invoke("maybe_background_check_update").catch(() => {});
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
     return () => {
       disposed = true;
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", onWindowFocus);
       unsubs.forEach((u) => u());
     };
   }, [refresh]);
@@ -1325,6 +1332,36 @@ export function App() {
     );
   }
 
+  const otaState = overview.ota || { status: "idle", info: null, readyPath: null, lastCheckedAt: null, lastError: null };
+  const effectiveOtaInfo = otaState.info || otaInfo;
+  const otaHasUpdate = Boolean(effectiveOtaInfo?.hasUpdate);
+  const otaVer = effectiveOtaInfo?.latestVersion || "";
+  const otaReady = otaState.status === "ready" && otaHasUpdate;
+  const otaDownloading = otaState.status === "downloading" && otaHasUpdate;
+  const otaAvailable = (otaState.status === "available" || otaHasUpdate) && !otaReady && !otaDownloading;
+  const showOtaFloatCard = !widgetView && (otaReady || otaAvailable) && otaHasUpdate && otaVer && dismissedOtaVersion !== otaVer;
+
+  const handleApplyOrInstallOta = async () => {
+    if (!native || otaInstalling) return;
+    setOtaInstalling(true);
+    try {
+      if (otaReady) {
+        const msg = await invoke("apply_ready_update");
+        showToast(msg);
+      } else if (effectiveOtaInfo?.downloadUrl) {
+        const msg = await invoke("download_and_install_update", {
+          url: effectiveOtaInfo.downloadUrl,
+          sha256: effectiveOtaInfo.sha256 || "",
+        });
+        showToast(msg);
+      }
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      setOtaInstalling(false);
+    }
+  };
+
   // ===================== MAIN FLCLASH-STYLE MATERIAL 3 WINDOW =====================
   return (
     <div className={`fc-window ${maximized ? "maximized" : ""} ${isAndroid ? "is-mobile" : ""}`} data-theme={resolvedTheme} data-seed={seed}>
@@ -1343,14 +1380,25 @@ export function App() {
           {isAndroid && <span className="fc-admin-tag">{overview.store.androidVpnMode === "ai_only" ? t("dash.modeAiOnly") : t("dash.globalSplit")}</span>}
         </div>
         <div className="fc-win-controls">
-          {otaInfo?.hasUpdate && (
+          {otaHasUpdate && (
             <button
-              className="hw-ghost-pill active"
-              style={{ height: 24, padding: "0 9px", fontSize: 11, marginRight: 4 }}
-              onClick={() => { setPage("settings"); setSettingsTab("tools"); }}
-              title={`v${otaInfo.latestVersion}`}
+              className={`hw-ghost-pill active dv-ota-pill ${otaReady ? "ready" : otaDownloading ? "downloading" : ""}`}
+              style={{ height: 24, padding: "0 10px", fontSize: 11, marginRight: 4 }}
+              onClick={() => {
+                if (otaReady || otaAvailable) {
+                  setDismissedOtaVersion("");
+                } else {
+                  setPage("settings");
+                  setSettingsTab("tools");
+                }
+              }}
+              title={`v${otaVer}`}
             >
-              ✨ v{otaInfo.latestVersion}
+              {otaReady
+                ? t("ota.pillReady", { v: otaVer })
+                : otaDownloading
+                  ? t("ota.pillDownloading", { v: otaVer })
+                  : t("ota.pillAvailable", { v: otaVer })}
             </button>
           )}
           <button className="fc-win-btn" onClick={() => setActiveSheet("theme")} title={t("title.theme")}><IconPalette size={16} stroke={1.8} /></button>
@@ -1374,8 +1422,11 @@ export function App() {
             const navKey = { dashboard: "nav.dashboard", proxies: "nav.proxies", "ai-cage": "nav.aiCage", profiles: "nav.profiles", logs: "nav.logs", settings: "nav.settings" }[item.id];
             return (
               <button key={item.id} className={`fc-rail-item ${active ? "active" : ""}`} onClick={() => setPage(item.id)}>
-                <span className="fc-rail-pill">
+                <span className="fc-rail-pill" style={{ position: "relative" }}>
                   <Icon size={20} stroke={active ? 2.15 : 1.75} />
+                  {item.id === "settings" && (otaReady || otaAvailable) && (
+                    <span className="dv-rail-dot" />
+                  )}
                 </span>
                 <span>{navKey ? t(navKey) : item.label}</span>
               </button>
@@ -3077,23 +3128,25 @@ export function App() {
                       <div className="fc-list-tile">
                         <div>
                           <div className="fc-tile-title">
-                            {t("settings.currentVersion")} <span className="mono">v{overview.appVersion || "4.25.0"}</span>
-                            {otaInfo?.hasUpdate && (
-                              <span className="fc-badge sm ok" style={{ marginLeft: 8 }}>{t("settings.newVersion", { v: otaInfo.latestVersion })}</span>
+                            {t("settings.currentVersion")} <span className="mono">v{overview.appVersion || "4.26.3"}</span>
+                            {otaHasUpdate && (
+                              <span className="fc-badge sm ok" style={{ marginLeft: 8 }}>{t("settings.newVersion", { v: otaVer })}</span>
                             )}
                           </div>
                           <div className="fc-tile-sub">
-                            {otaInfo
-                              ? otaInfo.hasUpdate
-                                ? `v${otaInfo.latestVersion}${otaInfo.size ? ` (${(otaInfo.size / 1024 / 1024).toFixed(1)} MB)` : ""} · SHA-256`
-                                : t("settings.upToDate", { v: otaInfo.latestVersion })
-                              : t("settings.otaDefaultSub")}
+                            {otaReady
+                              ? t("ota.readyBanner", { v: otaVer })
+                              : effectiveOtaInfo
+                                ? otaHasUpdate
+                                  ? `v${otaVer}${effectiveOtaInfo.size ? ` (${(effectiveOtaInfo.size / 1024 / 1024).toFixed(1)} MB)` : ""} · SHA-256`
+                                  : t("settings.upToDate", { v: effectiveOtaInfo.latestVersion })
+                                : t("settings.otaDefaultSub")}
                           </div>
                         </div>
                         <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
                           <button
                             className="fc-btn outlined sm"
-                            disabled={otaChecking || otaInstalling}
+                            disabled={otaChecking || otaInstalling || otaDownloading}
                             onClick={async () => {
                               if (!native) { showToast("Preview mode"); return; }
                               setOtaChecking(true);
@@ -3110,36 +3163,28 @@ export function App() {
                           >
                             {otaChecking ? t("settings.checking") : t("settings.checkUpdate")}
                           </button>
-                          {otaInfo?.hasUpdate && otaInfo.downloadUrl && (
+                          {otaHasUpdate && (otaReady || effectiveOtaInfo?.downloadUrl) && (
                             <button
                               className="fc-btn filled sm"
-                              disabled={otaInstalling}
-                              onClick={async () => {
-                                if (!native) return;
-                                setOtaInstalling(true);
-                                try {
-                                  const msg = await invoke("download_and_install_update", {
-                                    url: otaInfo.downloadUrl,
-                                    sha256: otaInfo.sha256 || "",
-                                  });
-                                  showToast(msg);
-                                } catch (err) {
-                                  showToast(String(err));
-                                } finally {
-                                  setOtaInstalling(false);
-                                }
-                              }}
+                              disabled={otaInstalling || otaDownloading}
+                              onClick={() => void handleApplyOrInstallOta()}
                             >
-                              {otaInstalling ? t("settings.downloading") : t("settings.downloadUpgrade")}
+                              {otaInstalling
+                                ? t("settings.downloading")
+                                : otaDownloading
+                                  ? t("ota.pillDownloading", { v: otaVer })
+                                  : otaReady
+                                    ? t("ota.restartNow")
+                                    : t("settings.downloadUpgrade")}
                             </button>
                           )}
                         </div>
                       </div>
 
-                      {otaInfo?.hasUpdate && otaInfo.notes && (
+                      {otaHasUpdate && effectiveOtaInfo?.notes && (
                         <div className="fc-list-tile" style={{ alignItems: "flex-start" }}>
                           <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5, color: "var(--m3-on-surface-variant)", lineHeight: 1.55 }}>
-                            {otaInfo.notes}
+                            {effectiveOtaInfo.notes}
                           </div>
                         </div>
                       )}
@@ -3369,6 +3414,63 @@ export function App() {
                 关闭旧进程并安全重启
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showOtaFloatCard && (
+        <div className="dv-ota-float-card" role="status" aria-live="polite">
+          <div className="dv-ota-card-head">
+            <div className="dv-ota-card-title">
+              <span className={`fc-dot ${otaReady ? "ok" : "warn"}`} />
+              <span>{otaReady ? t("ota.cardReadyTitle", { v: otaVer }) : t("ota.cardAvailTitle", { v: otaVer })}</span>
+            </div>
+            <button
+              type="button"
+              className="m3-icon-btn"
+              onClick={() => setDismissedOtaVersion(otaVer)}
+              title={t("ota.later")}
+            >
+              <IconX size={15} stroke={2} />
+            </button>
+          </div>
+          {effectiveOtaInfo?.notes && (
+            <div className="dv-ota-card-notes">{effectiveOtaInfo.notes}</div>
+          )}
+          {otaReady && overview.launchedCageAppIds?.length > 0 && (
+            <div className="dv-ota-card-warn">{t("ota.cardAiWarn")}</div>
+          )}
+          <div className="dv-ota-card-actions">
+            <button
+              type="button"
+              className="fc-btn filled sm"
+              disabled={otaInstalling}
+              onClick={() => void handleApplyOrInstallOta()}
+            >
+              {otaInstalling
+                ? t("settings.downloading")
+                : otaReady
+                  ? t("ota.restartNow")
+                  : t("ota.downloadNow")}
+            </button>
+            <button
+              type="button"
+              className="fc-btn outlined sm"
+              onClick={() => {
+                setPage("settings");
+                setSettingsTab("tools");
+                setDismissedOtaVersion(otaVer);
+              }}
+            >
+              {t("ota.details")}
+            </button>
+            <button
+              type="button"
+              className="fc-btn tonal sm"
+              onClick={() => setDismissedOtaVersion(otaVer)}
+            >
+              {t("ota.later")}
+            </button>
           </div>
         </div>
       )}

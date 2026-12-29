@@ -34,6 +34,29 @@ use tauri::{
 #[cfg(target_os = "android")]
 use tauri::{Emitter, Manager, State};
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OtaRuntimeSnapshot {
+    /// `"idle"` | `"checking"` | `"available"` | `"downloading"` | `"ready"` | `"up_to_date"` | `"error"`
+    status: String,
+    info: Option<updater::UpdateCheckResult>,
+    ready_path: Option<String>,
+    last_checked_at: Option<u64>,
+    last_error: Option<String>,
+}
+
+impl Default for OtaRuntimeSnapshot {
+    fn default() -> Self {
+        Self {
+            status: "idle".into(),
+            info: None,
+            ready_path: None,
+            last_checked_at: None,
+            last_error: None,
+        }
+    }
+}
+
 struct RuntimeState {
     config: Mutex<store::HopWayConfig>,
     mihomo: Arc<mihomo_core::MihomoManager>,
@@ -44,6 +67,8 @@ struct RuntimeState {
     exit_cleaned: AtomicBool,
     relay_failover: Mutex<RelayFailoverState>,
     failover_log: Arc<diagnostics::FailoverRecorder>,
+    ota_state: Mutex<OtaRuntimeSnapshot>,
+    ota_busy: AtomicBool,
 }
 
 /// Tracks exit-leg auto failover: static ISP exits (LinkStatic etc.) silently drop some airport
@@ -94,6 +119,7 @@ struct TrayInner {
     copy_env_item: MenuItem<tauri::Wry>,
     main_item: MenuItem<tauri::Wry>,
     widget_item: MenuItem<tauri::Wry>,
+    ota_item: MenuItem<tauri::Wry>,
     quit_item: MenuItem<tauri::Wry>,
     last_visual: Option<(tray_icon::TrayVisualState, bool, u32)>,
     last_tooltip: String,
@@ -150,6 +176,7 @@ struct AppOverview {
     launch_at_login: bool,
     elevated_service_task: bool,
     tun_check: diagnostics::TunCheckResult,
+    ota: OtaRuntimeSnapshot,
 }
 
 pub(crate) fn region_from_node_name(name: &str) -> Option<String> {
@@ -896,6 +923,34 @@ fn update_tray(app: &tauri::AppHandle, cfg: &store::HopWayConfig, gate: &gatekee
             } else {
                 "    显示贴边小组件"
             });
+            let ota_snap = app
+                .try_state::<RuntimeState>()
+                .map(|st| st.ota_state.lock().unwrap().clone())
+                .unwrap_or_default();
+            let ota_ver = ota_snap.info.as_ref().map(|i| i.latest_version.as_str()).unwrap_or("");
+            let ota_label = match ota_snap.status.as_str() {
+                "ready" if !ota_ver.is_empty() => if en {
+                    format!("↻  Restart to Update (v{ota_ver})")
+                } else {
+                    format!("↻  重启更新至 v{ota_ver}")
+                },
+                "downloading" if !ota_ver.is_empty() => if en {
+                    format!("↓  Downloading v{ota_ver}...")
+                } else {
+                    format!("↓  正在后台下载 v{ota_ver}...")
+                },
+                "available" if !ota_ver.is_empty() => if en {
+                    format!("↓  Update Available (v{ota_ver})")
+                } else {
+                    format!("↓  发现新版本 v{ota_ver}")
+                },
+                _ => if en {
+                    "    Check for Updates...".into()
+                } else {
+                    "    检查更新...".into()
+                },
+            };
+            let _ = inner.ota_item.set_text(&ota_label);
             let _ = inner.quit_item.set_text(if en { "    Quit DuoVect" } else { "    退出 DuoVect" });
             if inner.last_visual != Some(visual_key) {
                 let img = tray_icon::icon_for_state_styled(visual, taskbar_dark, tray_px);
@@ -970,6 +1025,7 @@ fn build_overview(app: &tauri::AppHandle, state: &RuntimeState) -> Result<AppOve
         Vec::new()
     };
     let tun_check = diagnostics::check_tun_effective(&cfg, core.running);
+    let ota = state.ota_state.lock().unwrap().clone();
     Ok(AppOverview {
         app_version: updater::current_version().to_owned(),
         platform,
@@ -985,6 +1041,7 @@ fn build_overview(app: &tauri::AppHandle, state: &RuntimeState) -> Result<AppOve
         launch_at_login: sysproxy::read_launch_at_login(),
         elevated_service_task: sysproxy::read_elevated_service_task(),
         tun_check,
+        ota,
     })
 }
 
@@ -1853,16 +1910,223 @@ async fn clear_all_firewall_locks(state: State<'_, RuntimeState>) -> Result<(), 
     Ok(())
 }
 
-#[tauri::command]
-async fn check_update(state: State<'_, RuntimeState>) -> Result<updater::UpdateCheckResult, String> {
+struct OtaBusyGuard<'a>(&'a AtomicBool);
+impl Drop for OtaBusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+async fn run_ota_check_and_prefetch(
+    app: &tauri::AppHandle,
+    st: &RuntimeState,
+    auto_download: bool,
+) -> Result<updater::UpdateCheckResult, String> {
+    if st.ota_busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        if let Some(existing) = st.ota_state.lock().unwrap().info.clone() {
+            return Ok(existing);
+        }
+        return Err("正在检查更新中".into());
+    }
+    let _busy_guard = OtaBusyGuard(&st.ota_busy);
+
     let (manifest_url, proxy_port) = {
-        let cfg = state.config.lock().unwrap();
-        let dp = state.mihomo.is_running().then_some(cfg.daily_port);
+        let cfg = st.config.lock().unwrap();
+        let dp = st.mihomo.is_running().then_some(cfg.daily_port);
         (cfg.update_manifest_url.clone(), dp)
     };
-    tauri::async_runtime::spawn_blocking(move || updater::check_for_update(&manifest_url, proxy_port))
-        .await
-        .map_err(|_| "检查更新任务异常终止")?
+    {
+        let mut ota = st.ota_state.lock().unwrap();
+        ota.status = "checking".into();
+        ota.last_error = None;
+    }
+    emit_overview(app, st);
+
+    let check_res = tauri::async_runtime::spawn_blocking(move || {
+        updater::check_for_update(&manifest_url, proxy_port)
+    })
+    .await
+    .map_err(|_| "检查更新任务异常终止".to_owned())
+    .and_then(|r| r);
+
+    let res = match check_res {
+        Ok(r) => r,
+        Err(e) => {
+            {
+                let mut ota = st.ota_state.lock().unwrap();
+                ota.status = "error".into();
+                ota.last_error = Some(e.clone());
+                ota.last_checked_at = Some(store::now_unix());
+            }
+            emit_overview(app, st);
+            return Err(e);
+        }
+    };
+
+    if !res.has_update {
+        {
+            let mut ota = st.ota_state.lock().unwrap();
+            ota.status = "up_to_date".into();
+            ota.info = Some(res.clone());
+            ota.ready_path = None;
+            ota.last_checked_at = Some(store::now_unix());
+            ota.last_error = None;
+        }
+        emit_overview(app, st);
+        return Ok(res);
+    }
+
+    let already_ready = {
+        let ota = st.ota_state.lock().unwrap();
+        ota.status == "ready"
+            && ota.info.as_ref().map(|i| i.latest_version == res.latest_version).unwrap_or(false)
+            && ota.ready_path.as_deref().map(|p| std::path::Path::new(p).is_file()).unwrap_or(false)
+    };
+    if already_ready {
+        {
+            let mut ota = st.ota_state.lock().unwrap();
+            ota.last_checked_at = Some(store::now_unix());
+            ota.info = Some(res.clone());
+        }
+        emit_overview(app, st);
+        return Ok(res);
+    }
+
+    {
+        let mut ota = st.ota_state.lock().unwrap();
+        ota.status = "available".into();
+        ota.info = Some(res.clone());
+        ota.ready_path = None;
+        ota.last_checked_at = Some(store::now_unix());
+        ota.last_error = None;
+    }
+    st.gatekeeper.push_log(
+        "info",
+        format!("发现 DuoVect 新版本 v{}（当前 v{}）", res.latest_version, res.current_version),
+    );
+    let _ = app.emit("hopway:ota-available", res.clone());
+    emit_overview(app, st);
+
+    #[cfg(not(target_os = "android"))]
+    if auto_download {
+        if let (Some(url), Ok(dir)) = (res.download_url.clone(), app_data_dir(app)) {
+            let expected_sha = res.sha256.clone();
+            {
+                let mut ota = st.ota_state.lock().unwrap();
+                ota.status = "downloading".into();
+            }
+            emit_overview(app, st);
+
+            let dl = tauri::async_runtime::spawn_blocking(move || {
+                updater::download_and_verify_update(&url, &expected_sha, &dir, proxy_port)
+            })
+            .await;
+
+            match dl {
+                Ok(Ok(path)) => {
+                    {
+                        let mut ota = st.ota_state.lock().unwrap();
+                        ota.status = "ready".into();
+                        ota.ready_path = Some(path.to_string_lossy().into_owned());
+                    }
+                    st.gatekeeper.push_log(
+                        "ok",
+                        format!("DuoVect v{} 已在后台下载并通过 SHA-256 校验，随时可重启更新", res.latest_version),
+                    );
+                    let _ = app.emit("hopway:ota-available", res.clone());
+                    emit_overview(app, st);
+                }
+                _ => {
+                    let mut ota = st.ota_state.lock().unwrap();
+                    ota.status = "available".into();
+                    emit_overview(app, st);
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    let _ = auto_download;
+
+    Ok(res)
+}
+
+#[tauri::command]
+async fn check_update(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+) -> Result<updater::UpdateCheckResult, String> {
+    run_ota_check_and_prefetch(&app, &state, false).await
+}
+
+#[tauri::command]
+fn maybe_background_check_update(app: tauri::AppHandle, state: State<'_, RuntimeState>) {
+    let should_run = {
+        let cfg = state.config.lock().unwrap();
+        if !cfg.auto_check_update || state.ota_busy.load(Ordering::SeqCst) {
+            false
+        } else {
+            let last = state.ota_state.lock().unwrap().last_checked_at;
+            last.map(|ts| store::now_unix().saturating_sub(ts) >= 1800).unwrap_or(true)
+        }
+    };
+    if !should_run {
+        return;
+    }
+    let app_c = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(st) = app_c.try_state::<RuntimeState>() else { return };
+        let _ = run_ota_check_and_prefetch(&app_c, &st, true).await;
+    });
+}
+
+fn apply_verified_update_path(app: &tauri::AppHandle, state: &RuntimeState, path: &std::path::Path) -> Result<String, String> {
+    state.gatekeeper.push_log("ok", "更新包 SHA-256 校验通过，正在准备安装升级...");
+    let should_exit = updater::apply_downloaded_update(path)?;
+    if should_exit {
+        cleanup_on_exit(state);
+        let exit_app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+            exit_app.exit(0);
+        });
+        Ok("更新包已校验完成，DuoVect 正在自动替换并重启...".into())
+    } else {
+        Ok("已校验并调起系统安装器，请在弹窗中点击「更新」完成升级".into())
+    }
+}
+
+#[tauri::command]
+async fn apply_ready_update(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+) -> Result<String, String> {
+    let (ready_path, expected_sha) = {
+        let ota = state.ota_state.lock().unwrap();
+        let p = ota.ready_path.clone().ok_or("暂无已下载就绪的更新包")?;
+        let sha = ota.info.as_ref().map(|i| i.sha256.clone()).unwrap_or_default();
+        (PathBuf::from(p), sha)
+    };
+    if !ready_path.is_file() {
+        let mut ota = state.ota_state.lock().unwrap();
+        ota.ready_path = None;
+        ota.status = "available".into();
+        return Err("已预下载的更新包已不存在，请重新下载".into());
+    }
+    let expected = expected_sha.trim().to_ascii_lowercase();
+    if !expected.is_empty() {
+        let path_c = ready_path.clone();
+        let actual = tauri::async_runtime::spawn_blocking(move || updater::compute_file_sha256(&path_c))
+            .await
+            .map_err(|_| "校验更新包失败")??;
+        if actual != expected {
+            let _ = std::fs::remove_file(&ready_path);
+            let mut ota = state.ota_state.lock().unwrap();
+            ota.ready_path = None;
+            ota.status = "available".into();
+            return Err("更新包 SHA-256 校验未通过，请重新下载".into());
+        }
+    }
+    apply_verified_update_path(&app, &state, &ready_path)
 }
 
 #[tauri::command]
@@ -1872,6 +2136,34 @@ async fn download_and_install_update(
     url: String,
     sha256: String,
 ) -> Result<String, String> {
+    // Fast-path: reuse already pre-downloaded & verified package when SHA-256 matches
+    let cached_ready = {
+        let ota = state.ota_state.lock().unwrap();
+        let matches = ota.info.as_ref().map(|i| i.sha256.eq_ignore_ascii_case(sha256.trim())).unwrap_or(false);
+        if matches {
+            ota.ready_path.clone().map(PathBuf::from).filter(|p| p.is_file())
+        } else {
+            None
+        }
+    };
+    if let Some(ready_path) = cached_ready {
+        let expected = sha256.trim().to_ascii_lowercase();
+        let valid = if expected.is_empty() {
+            true
+        } else {
+            let p_c = ready_path.clone();
+            tauri::async_runtime::spawn_blocking(move || updater::compute_file_sha256(&p_c))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|actual| actual == expected)
+                .unwrap_or(false)
+        };
+        if valid {
+            return apply_verified_update_path(&app, &state, &ready_path);
+        }
+    }
+
     let dir = app_data_dir(&app)?;
     let proxy_port = {
         let cfg = state.config.lock().unwrap();
@@ -1884,19 +2176,7 @@ async fn download_and_install_update(
     .await
     .map_err(|_| "下载更新任务异常终止")??;
 
-    state.gatekeeper.push_log("ok", "更新包 SHA-256 校验通过，正在准备安装升级...");
-    let should_exit = updater::apply_downloaded_update(&downloaded)?;
-    if should_exit {
-        cleanup_on_exit(&state);
-        let exit_app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(260)).await;
-            exit_app.exit(0);
-        });
-        Ok("更新包已校验完成，DuoVect 正在自动替换并重启...".into())
-    } else {
-        Ok("已校验并调起系统安装器，请在弹窗中点击「更新」完成升级".into())
-    }
+    apply_verified_update_path(&app, &state, &downloaded)
 }
 
 #[tauri::command]
@@ -2867,6 +3147,8 @@ pub fn run() {
                 exit_cleaned: AtomicBool::new(false),
                 relay_failover: Mutex::new(RelayFailoverState::default()),
                 failover_log: Arc::new(diagnostics::FailoverRecorder::default()),
+                ota_state: Mutex::new(OtaRuntimeSnapshot::default()),
+                ota_busy: AtomicBool::new(false),
             };
             sync_watchdog(&runtime, &initial_cfg);
             app.manage(runtime);
@@ -2984,36 +3266,39 @@ pub fn run() {
                 initial_tray_style.1,
             );
 
-            // Background gentle OTA update check 6 seconds after startup (never auto-restarts)
-            if initial_cfg.auto_check_update {
-                let ota_app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
-                    let (manifest_url, proxy_port) = {
-                        let Some(st) = ota_app.try_state::<RuntimeState>() else { return };
-                        let cfg = st.config.lock().unwrap();
-                        if !cfg.auto_check_update {
-                            return;
-                        }
-                        (cfg.update_manifest_url.clone(), st.mihomo.is_running().then_some(cfg.daily_port))
+            // Background persistent OTA loop: startup check (12s) -> retry on error (60s) -> 2h periodic polling
+            let ota_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+                let auto_on = ota_app
+                    .try_state::<RuntimeState>()
+                    .map(|st| st.config.lock().unwrap().auto_check_update)
+                    .unwrap_or(false);
+                if auto_on {
+                    let failed = if let Some(st) = ota_app.try_state::<RuntimeState>() {
+                        run_ota_check_and_prefetch(&ota_app, &st, true).await.is_err()
+                    } else {
+                        false
                     };
-                    if let Ok(Ok(res)) = tauri::async_runtime::spawn_blocking(move || {
-                        updater::check_for_update(&manifest_url, proxy_port)
-                    })
-                    .await
-                    {
-                        if res.has_update {
-                            if let Some(st) = ota_app.try_state::<RuntimeState>() {
-                                st.gatekeeper.push_log(
-                                    "info",
-                                    format!("发现 DuoVect 新版本 v{}（当前 v{}），可在「设置」中一键升级", res.latest_version, res.current_version),
-                                );
+                    if failed {
+                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                        if let Some(st) = ota_app.try_state::<RuntimeState>() {
+                            if st.config.lock().unwrap().auto_check_update {
+                                let _ = run_ota_check_and_prefetch(&ota_app, &st, true).await;
                             }
-                            let _ = ota_app.emit("hopway:ota-available", res);
                         }
                     }
-                });
-            }
+                }
+                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(7200));
+                ticker.tick().await; // skip immediate first tick
+                loop {
+                    ticker.tick().await;
+                    let Some(st) = ota_app.try_state::<RuntimeState>() else { continue };
+                    if st.config.lock().unwrap().auto_check_update {
+                        let _ = run_ota_check_and_prefetch(&ota_app, &st, true).await;
+                    }
+                }
+            });
 
             // Background 1s real-time Mihomo traffic & connection telemetry emitter for the Dashboard waveform HUD
             let traffic_app = app.handle().clone();
@@ -3174,6 +3459,7 @@ pub fn run() {
                 let sep3 = PredefinedMenuItem::separator(app)?;
                 let main_item = MenuItem::with_id(app, "main", "    打开 DuoVect 主界面", true, None::<&str>)?;
                 let widget_item = MenuItem::with_id(app, "toggle_widget", "    显示贴边小组件", true, None::<&str>)?;
+                let ota_item = MenuItem::with_id(app, "tray_ota", "    检查更新...", true, None::<&str>)?;
                 let quit_item = MenuItem::with_id(app, "quit", "    退出 DuoVect", true, None::<&str>)?;
                 let menu = Menu::with_items(
                     app,
@@ -3193,6 +3479,7 @@ pub fn run() {
                         &sep3,
                         &main_item,
                         &widget_item,
+                        &ota_item,
                         &quit_item,
                     ],
                 )?;
@@ -3384,6 +3671,38 @@ pub fn run() {
                                 }
                             });
                         }
+                        "tray_ota" => {
+                            let app_c = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let Some(st) = app_c.try_state::<RuntimeState>() else { return };
+                                let (status, ready_path) = {
+                                    let ota = st.ota_state.lock().unwrap();
+                                    (ota.status.clone(), ota.ready_path.clone())
+                                };
+                                match status.as_str() {
+                                    "ready" => {
+                                        if !launched_ids(&st).is_empty() {
+                                            show_main(app_c);
+                                        } else if let Some(p) = ready_path {
+                                            let pb = PathBuf::from(p);
+                                            if pb.is_file() {
+                                                let _ = apply_verified_update_path(&app_c, &st, &pb);
+                                            } else {
+                                                show_main(app_c);
+                                            }
+                                        }
+                                    }
+                                    "available" | "downloading" => show_main(app_c),
+                                    _ => {
+                                        if let Ok(res) = run_ota_check_and_prefetch(&app_c, &st, true).await {
+                                            if res.has_update {
+                                                show_main(app_c);
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        }
                         "quit" => {
                             if let Some(st) = app.try_state::<RuntimeState>() {
                                 cleanup_on_exit(&st);
@@ -3451,6 +3770,7 @@ pub fn run() {
                     copy_env_item,
                     main_item,
                     widget_item,
+                    ota_item,
                     quit_item,
                     last_visual: Some((
                         tray_icon::TrayVisualState::Stopped,
@@ -3565,6 +3885,8 @@ pub fn run() {
             clear_all_firewall_locks,
             import_portable_seed,
             check_update,
+            maybe_background_check_update,
+            apply_ready_update,
             download_and_install_update,
             launch_android_ai_app,
             launch_caged,

@@ -278,6 +278,19 @@ const STRINGS = {
     "widget.verifyingShort": "校验",
     "widget.trippedTip": "Net Cage 已熔断拦截（0 放行）",
     "widget.openMainTip": "点击打开 DuoVect 主界面",
+
+    // OTA Auto-Update (Codex/Antigravity style)
+    "ota.pillReady": "↻ 重启更新 v{v}",
+    "ota.pillDownloading": "↓ 下载更新 v{v}...",
+    "ota.pillAvailable": "✨ 新版本 v{v}",
+    "ota.cardReadyTitle": "DuoVect v{v} 已准备就绪",
+    "ota.cardAvailTitle": "发现新版本 DuoVect v{v}",
+    "ota.cardAiWarn": "当前有 AI Cage 应用运行中，重启更新会同步重启代理，建议保存对话后再点重启。",
+    "ota.restartNow": "立即重启更新",
+    "ota.downloadNow": "下载并更新",
+    "ota.later": "稍后",
+    "ota.details": "详情",
+    "ota.readyBanner": "v{v} 已后台下载并通过 SHA-256 校验，点击即可重启生效",
   },
   en: {
     "nav.dashboard": "Dashboard",
@@ -549,6 +562,19 @@ const STRINGS = {
     "widget.verifyingShort": "WAIT",
     "widget.trippedTip": "Net Cage Tripped (Fail-Closed)",
     "widget.openMainTip": "Click to open DuoVect",
+
+    // OTA Auto-Update (Codex/Antigravity style)
+    "ota.pillReady": "↻ Restart to Update v{v}",
+    "ota.pillDownloading": "↓ Downloading v{v}...",
+    "ota.pillAvailable": "✨ Update v{v}",
+    "ota.cardReadyTitle": "DuoVect v{v} Ready to Install",
+    "ota.cardAvailTitle": "DuoVect v{v} Available",
+    "ota.cardAiWarn": "AI Cage apps are running. Restarting will briefly cycle the proxy—save work first.",
+    "ota.restartNow": "Restart & Update",
+    "ota.downloadNow": "Download & Update",
+    "ota.later": "Later",
+    "ota.details": "Details",
+    "ota.readyBanner": "v{v} downloaded & SHA-256 verified — click to restart & apply",
   },
 };
 
