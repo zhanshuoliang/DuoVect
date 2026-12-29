@@ -1,6 +1,6 @@
 {
   "name": "hopway",
-  "version": "4.29.1",
+  "version": "4.29.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
     "@tabler/icons-react": "^3.52.0",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/cli": "^2.12.4",

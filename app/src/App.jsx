@@ -1493,7 +1493,8 @@ export function App() {
   const otaReady = otaState.status === "ready" && otaHasUpdate;
   const otaDownloading = otaState.status === "downloading" && otaHasUpdate;
   const otaAvailable = (otaState.status === "available" || otaHasUpdate) && !otaReady && !otaDownloading;
-  const showOtaFloatCard = !widgetView && (otaReady || otaAvailable || otaDownloading || otaInstalling) && otaHasUpdate && otaVer && dismissedOtaVersion !== otaVer;
+  const onSettingsOtaTab = page === "settings" && settingsTab === "tools";
+  const showOtaFloatCard = !widgetView && !onSettingsOtaTab && (otaReady || otaAvailable || otaDownloading || otaInstalling) && otaHasUpdate && otaVer && dismissedOtaVersion !== otaVer;
 
   const fmtOtaSpeed = (bps) => {
     if (!bps || bps <= 0) return "";

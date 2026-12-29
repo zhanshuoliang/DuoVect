@@ -1,11 +1,16 @@
 /* HopWay — FlClash-Inspired Material Design 3 (Material You) Design System
    Supports Light/Dark × 5 Material You Seed Palettes (Blue, Rose, Terracotta, Emerald, Violet) */
 :root {
-  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Roboto", sans-serif;
+  --font-sans: "Inter Variable", "Inter", "Segoe UI Variable Text", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-sans);
   font-size: 14px;
+  font-optical-sizing: auto;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* ==================== LIGHT THEME SEEDS ==================== */
@@ -194,7 +199,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--m3-outline-variant); border-radius: 99px; }
 
-.mono { font-family: "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
 .spin { animation: hwSpin 1s linear infinite; }
 @keyframes hwSpin { to { transform: rotate(360deg); } }
 
@@ -1039,11 +1048,20 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   outline: none;
 }
 .m3-input:focus, .m3-textarea:focus, .m3-select:focus { border-color: var(--m3-primary); }
-.m3-textarea { resize: vertical; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+.m3-textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-feature-settings: "liga" 0, "calt" 0;
+  font-size: 13px;
+}
 .m3-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.m3-field > span { color: var(--m3-on-surface-variant); font-weight: 600; }
-.m3-muted { margin: 0; font-size: 13px; color: var(--m3-on-surface-variant); line-height: 1.55; }
-.m3-mono { font-family: "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.m3-field > span { color: var(--m3-on-surface-variant); font-weight: 500; }
+.m3-muted { margin: 0; font-size: 13px; color: var(--m3-on-surface-variant); line-height: 1.6; }
+.m3-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
 .m3-eyebrow { font-size: 12px; font-weight: 700; color: var(--m3-primary); }
 .m3-eyebrow.ok { color: var(--m3-ok); }
 .m3-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -2860,9 +2878,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .hw-cut-bg { fill: var(--m3-surface); stroke: var(--hw-err); }
 .hw-cut-x { stroke: var(--hw-err); }
 .hw-map-tag {
-  font-family: "Cascadia Mono", Consolas, monospace;
+  font-family: var(--font-mono);
+  font-feature-settings: "liga" 0, "calt" 0;
   font-size: 1.55px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.05em;
   user-select: none;
 }
@@ -3573,7 +3592,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: 14px 16px;
   background: color-mix(in srgb, var(--m3-card) 94%, transparent);
   backdrop-filter: blur(18px);
-  border: 1px solid rgba(16, 185, 129, 0.42);
+  border: 0;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(52, 211, 153, 0.18);
   display: flex;
   flex-direction: column;
@@ -3613,7 +3632,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: 7px 10px;
   border-radius: 10px;
   background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.34);
+  border: 0;
   color: var(--m3-warn);
 }
 .dv-ota-card-actions {
@@ -4080,9 +4099,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 
 .dv-hop-pill {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
+  font-feature-settings: "liga" 0, "calt" 0;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.04em;
   line-height: 1;
   padding: 4px 6px;
@@ -5101,6 +5121,80 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .dv-audit-score,
 .dv-rule-chip {
   border: 0;
+}
+
+/* ===== Typography Refinement (Inter + JetBrains Mono) ===== */
+.fc-page-title {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.hw-hero-ip {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.hw-speed-val,
+.hw-speed-v {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.fc-tile-title,
+.fc-ai-name,
+.fc-profile-name,
+.dv-topo-hub-title,
+.dv-ota-card-title,
+.fc-card-title {
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.fc-btn,
+.m3-btn,
+.fc-settings-tab,
+.dv-topo-switch-btn,
+.hw-mode-tab,
+.fc-chip,
+.fc-rail-label,
+.hw-ghost-pill {
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+.fc-btn.filled,
+.m3-btn.filled,
+.fc-settings-tab.active,
+.dv-topo-switch-btn.active,
+.hw-mode-tab.active,
+.fc-chip.active {
+  font-weight: 600;
+}
+.fc-section-label,
+.dv-topo-title,
+.dv-topo-hub-badge {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.dv-topo-proc-name,
+.dv-topo-proc-spd,
+.dv-hc-bytes,
+.dv-conn-host {
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.fc-tile-sub,
+.fc-ai-desc,
+.dv-ota-card-notes {
+  font-weight: 400;
+  line-height: 1.6;
+}
+.dv-route-badge,
+.fc-badge,
+.fc-admin-tag,
+.fc-mini-tag {
+  font-weight: 500;
 }
 
 @media (prefers-reduced-motion: reduce) {
