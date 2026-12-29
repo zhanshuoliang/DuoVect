@@ -2597,10 +2597,10 @@ fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool) -> (f64, f64
         (376.0, 316.0)
     } else {
         match dock {
-            "peek" => if peek_open { (64.0, 168.0) } else { (14.0, 92.0) },
-            "right" | "left" => (64.0, 168.0),
-            "top" => (204.0, 48.0),
-            _ => (204.0, 48.0),
+            "peek" => if peek_open { (68.0, 172.0) } else { (14.0, 92.0) },
+            "right" | "left" => (68.0, 172.0),
+            "top" => (216.0, 58.0),
+            _ => (216.0, 58.0),
         }
     }
 }
