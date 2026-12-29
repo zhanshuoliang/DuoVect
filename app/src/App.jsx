@@ -1150,105 +1150,106 @@ export function App() {
       );
     };
 
-    const earTopFill = resolvedTheme === "light" ? "#f6f8fc" : "#11161d";
-    const earBotFill = resolvedTheme === "light" ? "#eef2f8" : "#0b0f14";
+    const h1Code = (activeRelayNode?.region || "H1").toUpperCase().slice(0, 2);
+    const h2Code = (exitFlagCode || "H2").toUpperCase().slice(0, 2);
+    const totalBps = (traffic.downloadBps || 0) + (traffic.uploadBps || 0);
+    const flowDur = !overview.core.running
+      ? "0s"
+      : totalBps >= 1024 * 1024
+        ? "0.7s"
+        : totalBps >= 100 * 1024
+          ? "1.1s"
+          : totalBps > 0
+            ? "1.6s"
+            : "2.4s";
+    const capsuleReadout = isTripped
+      ? "CUT"
+      : !overview.core.running
+        ? "OFF"
+        : liveSpeedShort
+          ? `↓${liveSpeedShort}`
+          : statusText;
 
     return (
       <div
         className={`obs-stage dock-${widgetDock} ${widgetExpanded ? "expanded" : ""}`}
         data-theme={resolvedTheme}
         data-seed={seed}
+        style={{ "--dv-flow-dur": flowDur }}
         onContextMenu={onWidgetContext}
         onMouseEnter={handleWidgetPeekEnter}
         onMouseLeave={() => handleWidgetPeekLeave(isTripped)}
       >
         {isPeekStrip ? (
           <div
-            className={`obs-peek-strip ${gateVis.cls}`}
+            className={`dv-peek-wrap ${gateVis.cls}`}
             onClick={handleWidgetPeekEnter}
             title={ipHoverTitle}
           >
-            <span className="obs-peek-bar" />
+            <span className={`dv-peek-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
           </div>
         ) : isSideDock ? (
-          <div className={`obs-side-dock ${isRight ? "right" : "left"} ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown} title={ipHoverTitle}>
-            {isRight ? (
-              <>
-                <svg className="obs-ear-top-r" width="14" height="14" viewBox="0 0 14 14"><path d="M14 0 V14 H0 C8 14 14 8 14 0 Z" fill={earTopFill} /></svg>
-                <svg className="obs-ear-bot-r" width="14" height="14" viewBox="0 0 14 14"><path d="M14 14 V0 H0 C8 0 14 6 14 14 Z" fill={earBotFill} /></svg>
-              </>
-            ) : (
-              <>
-                <svg className="obs-ear-top-l" width="14" height="14" viewBox="0 0 14 14"><path d="M0 0 V14 H14 C6 14 0 8 0 0 Z" fill={earTopFill} /></svg>
-                <svg className="obs-ear-bot-l" width="14" height="14" viewBox="0 0 14 14"><path d="M0 14 V0 H14 C6 0 0 6 0 14 Z" fill={earBotFill} /></svg>
-              </>
-            )}
-
+          <div
+            className={`dv-capsule-side ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}
+            onMouseDown={handleWidgetMouseDown}
+            title={ipHoverTitle}
+          >
             <button
-              className="obs-shield-btn"
+              className="dv-orb-btn"
               onClick={guardClick(() => native && invoke("show_main"))}
               title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
             >
-              <ShieldGlyph size={21} />
+              <span className={`dv-orb ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
             </button>
 
-            <div className="obs-v-route" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-              <span className="obs-flag-circle hop1" title={`H1 中转：${activeRelayNode?.name || "未选"}`}>
-                <Flag code={activeRelayNode?.region} />
+            <div className="dv-capsule-route" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+              <span className={`dv-hop-pill h1 ${isTripped ? "err" : ""}`} title={`H1: ${activeRelayNode?.name || "-"}`}>
+                {h1Code}
               </span>
-              <span className={`obs-v-line ${gateVis.cls}`} />
-              <span className={`obs-flag-circle exit ${isTripped ? "err" : ""}`} title={isTripped ? "已熔断" : `H2 静态出口：${pinnedDisplay}`}>
-                <Flag code={exitFlagCode} />
+              <span className={`dv-energy-beam ${gateVis.cls} ${overview.core.running && isOpen ? "flowing" : ""}`}>
+                {isTripped ? (
+                  <span className="dv-beam-cut" />
+                ) : (
+                  overview.core.running && isOpen && <span className="dv-energy-drop" />
+                )}
+              </span>
+              <span className={`dv-hop-pill h2 ${isTripped ? "err" : ""}`} title={isTripped ? "BLOCKED" : `H2: ${pinnedDisplay}`}>
+                {h2Code}
               </span>
             </div>
 
-            <div className={`obs-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-              {statusText}
-            </div>
-
-            <div className="obs-ai-dots" onClick={guardClick(handleToggleWidgetExpanded)} title={aiTooltip}>
-              {aiDots.map((d) => (
-                <span key={d.id} className={`obs-ai-dot ${d.lit ? "lit" : ""}`} />
-              ))}
-            </div>
-          </div>
-        ) : isTopDock ? (
-          <div className={`obs-top-dock ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown} title={ipHoverTitle}>
-            <svg className="obs-ear-tl" width="12" height="12" viewBox="0 0 12 12"><path d="M12 0 H0 C6 0 12 6 12 12 Z" fill={earTopFill} /></svg>
-            <svg className="obs-ear-tr" width="12" height="12" viewBox="0 0 12 12"><path d="M0 0 H12 C6 0 0 6 0 12 Z" fill={earTopFill} /></svg>
-
-            <button className="obs-shield-btn" onClick={guardClick(() => native && invoke("show_main"))} title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}>
-              <ShieldGlyph size={18} />
-            </button>
-
-            <div className="obs-h-route" onClick={guardClick(handleToggleWidgetExpanded)}>
-              <span className="obs-flag-circle sm hop1" title={`H1 中转：${activeRelayNode?.name || "未选"}`}><Flag code={activeRelayNode?.region} /></span>
-              <span className={`obs-h-line ${gateVis.cls}`} />
-              <span className={`obs-flag-circle sm exit ${isTripped ? "err" : ""}`} title={isTripped ? "已熔断" : `H2 静态出口：${pinnedDisplay}`}><Flag code={exitFlagCode} /></span>
-            </div>
-
-            <span className={`obs-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)}>{statusText}</span>
-
-            <div className="obs-ai-dots" onClick={guardClick(handleToggleWidgetExpanded)} title={aiTooltip}>
-              {aiDots.map((d) => <span key={d.id} className={`obs-ai-dot ${d.lit ? "lit" : ""}`} />)}
+            <div className={`dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+              {capsuleReadout}
             </div>
           </div>
         ) : !widgetExpanded ? (
-          <div className={`obs-float-pill ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown} title={ipHoverTitle}>
-            <button className="obs-shield-btn" onClick={guardClick(() => native && invoke("show_main"))} title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}>
-              <ShieldGlyph size={19} />
+          <div
+            className={`dv-capsule-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}
+            onMouseDown={handleWidgetMouseDown}
+            title={ipHoverTitle}
+          >
+            <button
+              className="dv-orb-btn sm"
+              onClick={guardClick(() => native && invoke("show_main"))}
+              title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
+            >
+              <span className={`dv-orb sm ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
             </button>
 
-            <div className="obs-h-route" onClick={guardClick(handleToggleWidgetExpanded)}>
-              <span className="obs-flag-circle sm hop1" title={`H1 中转：${activeRelayNode?.name || "未选"}`}><Flag code={activeRelayNode?.region} /></span>
-              <span className={`obs-h-line ${gateVis.cls}`} />
-              <span className={`obs-flag-circle sm exit ${isTripped ? "err" : ""}`} title={isTripped ? "已熔断" : `H2 静态出口：${pinnedDisplay}`}><Flag code={exitFlagCode} /></span>
+            <div className="dv-bar-route" onClick={guardClick(handleToggleWidgetExpanded)}>
+              <span className={`dv-hop-pill sm h1 ${isTripped ? "err" : ""}`}>{h1Code}</span>
+              <span className={`dv-energy-beam-h ${gateVis.cls} ${overview.core.running && isOpen ? "flowing" : ""}`}>
+                {isTripped ? (
+                  <span className="dv-beam-cut-h" />
+                ) : (
+                  overview.core.running && isOpen && <span className="dv-energy-drop-h" />
+                )}
+              </span>
+              <span className={`dv-hop-pill sm h2 ${isTripped ? "err" : ""}`}>{h2Code}</span>
             </div>
 
-            <span className={`obs-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)}>{statusText}</span>
-            <span className="obs-sep" />
-            <span className="obs-ai-count" onClick={guardClick(handleToggleWidgetExpanded)} title={aiTooltip}>
-              {litAiCount} AI
+            <span className={`dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)}>
+              {capsuleReadout}
             </span>
           </div>
         ) : (
@@ -1290,6 +1291,18 @@ export function App() {
                   <Flag code={exitFlagCode} />
                 </span>
               )}
+            </div>
+
+            <div className="dv-exp-rail">
+              <span className="dv-rail-node mono">Local</span>
+              <span className={`dv-rail-track ${overview.core.running ? "alive" : ""}`}>
+                {overview.core.running && <span className="dv-rail-packet" />}
+              </span>
+              <span className="dv-hop-pill sm h1">{h1Code}</span>
+              <span className={`dv-rail-track exit ${isTripped ? "err" : overview.core.running && isOpen ? "alive" : ""}`}>
+                {overview.core.running && isOpen && !isTripped && <span className="dv-rail-packet ok" />}
+              </span>
+              <span className={`dv-hop-pill sm h2 ${isTripped ? "err" : ""}`}>{isTripped ? "CUT" : h2Code}</span>
             </div>
 
             <div className="obs-quick-bar no-drag">

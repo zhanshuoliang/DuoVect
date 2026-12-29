@@ -2594,13 +2594,13 @@ fn hide_widget(app: tauri::AppHandle) {
 }
 fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool) -> (f64, f64) {
     if expanded {
-        (376.0, 298.0)
+        (376.0, 316.0)
     } else {
         match dock {
-            "peek" => if peek_open { (82.0, 236.0) } else { (16.0, 148.0) },
-            "right" | "left" => (82.0, 236.0),
-            "top" => (272.0, 64.0),
-            _ => (256.0, 72.0),
+            "peek" => if peek_open { (64.0, 168.0) } else { (14.0, 92.0) },
+            "right" | "left" => (64.0, 168.0),
+            "top" => (204.0, 48.0),
+            _ => (204.0, 48.0),
         }
     }
 }
