@@ -23,6 +23,7 @@
 </p>
 
 <p>
+  <a href="https://zhanshuoliang.github.io/DuoVect/"><strong>Website</strong></a> ·
   <a href="#download"><strong>Download</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/DEVELOPMENT.md">Build & FAQ</a> ·

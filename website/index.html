@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DuoVect — 静态出口锁死 · Fail-Closed 双跳护航</title>
+  <meta name="description" content="DuoVect chains a fast Hop 1 relay pool into your dedicated Hop 2 static residential ISP, guarded by a Fail-Closed Rust watchdog for Claude, ChatGPT, Codex and critical workloads." />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="#top" aria-label="DuoVect">
+        <img class="brand-lockup dark-only" src="assets/title-on-dark.svg" alt="DuoVect" width="112" height="28" />
+        <img class="brand-lockup light-only" src="assets/title-on-light.svg" alt="DuoVect" width="112" height="28" />
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#architecture" data-i18n="nav.arch">原理</a>
+        <a href="#compare" data-i18n="nav.compare">对比</a>
+        <a href="#download" data-i18n="nav.download">下载</a>
+        <a href="#faq" data-i18n="nav.faq">FAQ</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="lang-toggle" class="icon-pill" type="button" aria-label="Switch language">EN</button>
+        <button id="theme-toggle" class="icon-pill" type="button" aria-label="Toggle theme">☀</button>
+        <a class="icon-pill github-link" href="https://github.com/zhanshuoliang/DuoVect" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero + Interactive Two-Hop Fail-Closed Topology Simulator -->
+    <section class="hero container">
+      <div class="hero-copy">
+        <h1 class="hero-title" data-i18n="hero.title">把 AI 出口锁死在独享静态 ISP，绝不偷偷泄底。</h1>
+        <p class="hero-lead" data-i18n="hero.lead">
+          DuoVect（原 HopWay）用高速第一跳中转池串联你的第二跳静态住宅出口，并内置 Rust Fail-Closed 门卫：一旦出口 IP 漂移或中转失联，立即切断连接并自动优选换线。
+        </p>
+        <div class="hero-cta">
+          <a id="primary-download-btn" class="btn btn-primary" href="#download" data-i18n="hero.ctaDownload">立即下载最新版</a>
+          <a class="btn btn-ghost" href="https://github.com/zhanshuoliang/DuoVect/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="hero.ctaReleases">查看 Release</a>
+        </div>
+        <div class="hero-meta">
+          <span id="hero-version" class="mono">v4.26.3</span>
+          <span data-i18n="hero.metaPlatforms">支持 Windows · macOS · Android</span>
+          <span data-i18n="hero.metaLocal">100% 本地运行 · 零账号</span>
+        </div>
+      </div>
+
+      <!-- Centerpiece: Interactive Two-Hop Fail-Closed Simulator -->
+      <div class="sim-panel" id="sim-panel" data-sim-state="open">
+        <div class="sim-head">
+          <div class="sim-status">
+            <span class="status-dot" id="sim-dot"></span>
+            <span id="sim-status-text" data-i18n="sim.stateOpen">出口已锁定放行</span>
+          </div>
+          <div class="sim-controls" role="group" aria-label="Topology simulator">
+            <button type="button" class="sim-btn active" id="sim-btn-open" data-i18n="sim.btnLock">正常护航</button>
+            <button type="button" class="sim-btn danger" id="sim-btn-trip" data-i18n="sim.btnTrip">演练熔断</button>
+          </div>
+        </div>
+
+        <div class="sim-graph" aria-live="polite">
+          <div class="sim-node local">
+            <div class="sim-node-label" data-i18n="sim.nodeLocal">AI Cage / 本机</div>
+            <div class="sim-node-sub mono">127.0.0.1:17899</div>
+          </div>
+
+          <div class="sim-link link-hop1" id="sim-link-1">
+            <span class="link-pulse"></span>
+          </div>
+
+          <div class="sim-node hop1">
+            <div class="sim-node-label" data-i18n="sim.nodeHop1">Hop 1 中转池</div>
+            <div class="sim-node-sub mono" id="sim-hop1-name">HK-BGP-01 · 38ms</div>
+          </div>
+
+          <div class="sim-link link-gate" id="sim-link-2">
+            <span class="link-pulse"></span>
+          </div>
+
+          <div class="sim-node gate" id="sim-gate-node">
+            <div class="sim-node-label" id="sim-gate-label" data-i18n="sim.nodeHop2">Hop 2 静态出口</div>
+            <div class="sim-node-sub mono" id="sim-gate-sub">ISP · Verified</div>
+          </div>
+        </div>
+
+        <div class="sim-foot">
+          <div class="sim-log mono" id="sim-log" data-i18n="sim.logOpen">
+            [gatekeeper] Static exit verified — Claude / ChatGPT / Codex flowing via Hop 2.
+          </div>
+          <div class="sim-target" id="sim-target" data-i18n="sim.targetOpen">0 泄露 · WebRTC / IPv6 已封堵</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Product Showcase -->
+    <section class="showcase container">
+      <div class="showcase-frame">
+        <img src="assets/duovect-hero.png" alt="DuoVect Desktop and Android Dashboard" loading="lazy" />
+      </div>
+    </section>
+
+    <!-- Architecture & Capabilities (Editorial Hairline Grid) -->
+    <section id="architecture" class="section container">
+      <div class="section-head">
+        <h2 data-i18n="arch.title">专为 AI 与关键业务设计的双跳架构</h2>
+        <p data-i18n="arch.sub">不堆砌复杂策略树，把最重要的「出口稳定性、异常熔断、排障透明度」做到极致。</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-item">
+          <h3 data-i18n="arch.f1Title">双跳静态出口与 Fail-Closed 门卫</h3>
+          <p data-i18n="arch.f1Body">任意 Clash / Base64 机场订阅作为高速第一跳，直连你的独享 SOCKS5 / HTTP 静态住宅出口。Rust 门卫持续校验出口 IP，漂移或断连瞬间切断连接并自动优选换线。</p>
+        </article>
+        <article class="feature-item">
+          <h3 data-i18n="arch.f2Title">AI Cage 桌面隔离与受保护终端</h3>
+          <p data-i18n="arch.f2Body">一键在门卫代理、出口时区/语言对齐与防 WebRTC 环境下启动 Claude Desktop、Antigravity、Codex、Devin 与受保护 CLI 终端；Android 端原生 VpnService 实现分应用专属护航。</p>
+        </article>
+        <article class="feature-item">
+          <h3 data-i18n="arch.f3Title">路径追踪、实时连接与一键加白</h3>
+          <p data-i18n="arch.f3Body">输入任意域名即可查看命中的分流规则、逐跳耗时与出口校验；实时连接列表支持一键将进程或域名加入直连白名单并热重载；内置 AI 可达性与 DNS / WebRTC / TUN 体检评分。</p>
+        </article>
+        <article class="feature-item">
+          <h3 data-i18n="arch.f4Title">贴边小组件、四段式托盘与静默 OTA</h3>
+          <p data-i18n="arch.f4Body">6px 半隐贴边小组件悬停滑出、熔断强制告警并支持一键换线；系统托盘支持秒切 Hop 1 节点与启动 AI Cage；后台静默检查更新并预下载校验，非打扰提醒重启升级。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Comparison Table -->
+    <section id="compare" class="section container">
+      <div class="section-head">
+        <h2 data-i18n="cmp.title">普通代理客户端 vs. DuoVect</h2>
+      </div>
+      <div class="table-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th data-i18n="cmp.colDim">维度</th>
+              <th data-i18n="cmp.colTrad">传统单跳代理客户端</th>
+              <th data-i18n="cmp.colDv">DuoVect</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n="cmp.r1d">出口 IP 稳定性</td>
+              <td data-i18n="cmp.r1t">公共机房节点漂移，极易触发 AI 风控</td>
+              <td class="col-dv" data-i18n="cmp.r1v">强制锁死在你的第二跳独享静态住宅 / ISP 出口</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp.r2d">异常兜底机制</td>
+              <td data-i18n="cmp.r2t">静默切换其他节点或回退直连泄底</td>
+              <td class="col-dv" data-i18n="cmp.r2v">Fail-Closed Rust 门卫在 IP 漂移瞬间切断 AI 流量</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp.r3d">中转故障恢复</td>
+              <td data-i18n="cmp.r3t">需要手动排查并切换节点</td>
+              <td class="col-dv" data-i18n="cmp.r3v">出口感知自动换线 + 断连刷新订阅 + 自愈时间线</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp.r4d">AI 客户端隔离</td>
+              <td data-i18n="cmp.r4t">全局代理或手工配置环境变量</td>
+              <td class="col-dv" data-i18n="cmp.r4v">AI Cage 一键安全启动与受保护 CLI 终端</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp.r5d">排障与可观测性</td>
+              <td data-i18n="cmp.r5t">翻阅原始内核日志猜原因</td>
+              <td class="col-dv" data-i18n="cmp.r5v">内置路径探测、AI/防泄漏体检与实时连接一键加白</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Live Multi-Platform Download -->
+    <section id="download" class="section container">
+      <div class="section-head">
+        <h2 data-i18n="dl.title">下载 DuoVect</h2>
+        <p id="dl-subtitle" data-i18n="dl.sub">直接从 GitHub Releases 获取最新构建，所有安装包均支持 SHA-256 完整性校验与一键 OTA 升级。</p>
+      </div>
+      <div class="download-grid">
+        <div class="dl-card" data-os="windows">
+          <div class="dl-os">Windows</div>
+          <div class="dl-arch mono">x86_64 · Win 10 / 11</div>
+          <div class="dl-meta" id="dl-meta-win" data-i18n="dl.metaWin">单文件绿色版 · 免安装</div>
+          <a id="dl-link-win" class="btn btn-primary dl-btn" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Win64.exe" data-i18n="dl.btnWin">下载 Win64.exe</a>
+          <details class="sha-details"><summary>SHA-256</summary><code id="sha-win" class="mono">—</code></details>
+        </div>
+        <div class="dl-card" data-os="macos">
+          <div class="dl-os">macOS</div>
+          <div class="dl-arch mono">Apple Silicon · arm64</div>
+          <div class="dl-meta" id="dl-meta-mac" data-i18n="dl.metaMac">DMG 安装包 · 支持 OTA 更新</div>
+          <a id="dl-link-mac" class="btn btn-ghost dl-btn" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-macOS-arm64.dmg" data-i18n="dl.btnMac">下载 macOS.dmg</a>
+          <details class="sha-details"><summary>SHA-256</summary><code id="sha-mac" class="mono">—</code></details>
+        </div>
+        <div class="dl-card" data-os="android">
+          <div class="dl-os">Android</div>
+          <div class="dl-arch mono">arm64-v8a · Android 8–17</div>
+          <div class="dl-meta" id="dl-meta-and" data-i18n="dl.metaAnd">原生 VpnService · 分应用护航</div>
+          <a id="dl-link-and" class="btn btn-ghost dl-btn" href="https://github.com/zhanshuoliang/DuoVect/releases/latest/download/HopWay-Android-arm64.apk" data-i18n="dl.btnAnd">下载 Android.apk</a>
+          <details class="sha-details"><summary>SHA-256</summary><code id="sha-and" class="mono">—</code></details>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="section container">
+      <div class="section-head">
+        <h2 data-i18n="faq.title">常见问题</h2>
+      </div>
+      <div class="faq-list">
+        <details>
+          <summary data-i18n="faq.q1">DuoVect 会上传我的订阅、静态出口或上网流量吗？</summary>
+          <p data-i18n="faq.a1">绝不会。DuoVect 100% 本地运行，无任何云端账号或遥测；所有订阅与静态出口凭据均使用操作系统原生加密机制（Windows DPAPI / macOS Keychain / Android 沙盒）保存。</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q2">旧版 HopWay 用户升级到 DuoVect 会丢失配置吗？</summary>
+          <p data-i18n="faq.a2">不会。底层应用标识（com.kuaige.hopway）、加密配置文件（hopway-v2.dat）、Android 签名证书和 GitHub 仓库重定向均完整保留，可直接原地 OTA 升级。</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q3">Windows 开启 TUN 模式后如何避免每次登录弹 UAC？</summary>
+          <p data-i18n="faq.a3">先以管理员身份运行一次 DuoVect，再在「设置 → 通用 → Windows 免 UAC 提权自启」打开开关，系统计划任务将在后续登录时静默以管理员权限启动。</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q4">如何构建源码或自定义 OTA 更新源？</summary>
+          <p data-i18n="faq.a4">详见仓库 docs/DEVELOPMENT.md。桌面端与移动端均支持在「设置 → 工具与更新」中填写自定义的 latest.json 镜像地址。</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/mark-on-dark.svg" alt="" width="22" height="22" class="footer-mark" />
+        <span data-i18n="footer.tagline">DuoVect · 中转可达，出口锁定</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/zhanshuoliang/DuoVect/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.arch">架构文档</a>
+        <a href="https://github.com/zhanshuoliang/DuoVect/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.dev">构建指南</a>
+        <a href="https://github.com/zhanshuoliang/DuoVect/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">全部版本</a>
+        <span class="footer-credit">Mihomo · Tauri 2</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
