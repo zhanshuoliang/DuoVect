@@ -244,12 +244,51 @@ pub fn check_for_update(custom_manifest_url: &str, proxy_port: Option<u16>) -> R
     })
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtaDownloadProgress {
+    pub downloaded: u64,
+    pub total: u64,
+    pub percent: u8,
+    pub speed_bps: u64,
+    /// `"downloading"` | `"verifying"` | `"done"`
+    pub stage: String,
+}
+
+pub fn calc_progress_percent(downloaded: u64, total: u64) -> u8 {
+    if total == 0 {
+        return 0;
+    }
+    ((downloaded.saturating_mul(100)) / total).min(99) as u8
+}
+
+#[allow(dead_code)]
 pub fn download_and_verify_update(
     url: &str,
     expected_sha256: &str,
     app_data_dir: &Path,
     proxy_port: Option<u16>,
 ) -> Result<PathBuf, String> {
+    download_and_verify_update_with_progress(url, expected_sha256, 0, app_data_dir, proxy_port, |_| {})
+}
+
+pub fn download_and_verify_update_with_progress<F>(
+    url: &str,
+    expected_sha256: &str,
+    expected_size: u64,
+    app_data_dir: &Path,
+    proxy_port: Option<u16>,
+    mut on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(OtaDownloadProgress) + Send + 'static,
+{
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::{Duration, Instant};
+
     let updates_dir = app_data_dir.join("updates");
     fs::create_dir_all(&updates_dir).map_err(|_| "无法创建更新缓存目录")?;
     let filename = if cfg!(windows) {
@@ -262,6 +301,57 @@ pub fn download_and_verify_update(
     let final_path = updates_dir.join(filename);
     let part_path = updates_dir.join(format!("{filename}.part"));
     let _ = fs::remove_file(&part_path);
+
+    on_progress(OtaDownloadProgress {
+        downloaded: 0,
+        total: expected_size,
+        percent: 0,
+        speed_bps: 0,
+        stage: "downloading".into(),
+    });
+
+    let done_flag = Arc::new(AtomicBool::new(false));
+    let done_monitor = Arc::clone(&done_flag);
+    let part_monitor = part_path.clone();
+    let monitor_handle = std::thread::spawn(move || {
+        let mut last_bytes: u64 = 0;
+        let mut last_time = Instant::now();
+        let mut smooth_speed: f64 = 0.0;
+        while !done_monitor.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(200));
+            if done_monitor.load(Ordering::Relaxed) {
+                break;
+            }
+            let cur_bytes = fs::metadata(&part_monitor).map(|m| m.len()).unwrap_or(0);
+            let now = Instant::now();
+            let dt = now.duration_since(last_time).as_secs_f64();
+            if dt > 0.05 {
+                let inst_speed = if cur_bytes >= last_bytes {
+                    (cur_bytes - last_bytes) as f64 / dt
+                } else {
+                    0.0
+                };
+                smooth_speed = if smooth_speed == 0.0 {
+                    inst_speed
+                } else {
+                    smooth_speed * 0.65 + inst_speed * 0.35
+                };
+                last_bytes = cur_bytes;
+                last_time = now;
+            }
+            let percent = calc_progress_percent(cur_bytes, expected_size);
+            on_progress(OtaDownloadProgress {
+                downloaded: cur_bytes,
+                total: expected_size,
+                percent,
+                speed_bps: smooth_speed.max(0.0) as u64,
+                stage: "downloading".into(),
+            });
+        }
+        on_progress
+    });
+
+    let dl_result: Result<(), String> = (|| {
 
     #[cfg(target_os = "android")]
     {
@@ -348,6 +438,21 @@ pub fn download_and_verify_update(
             return Err(format!("下载更新包失败：{last_err}"));
         }
     }
+    Ok(())
+    })();
+
+    done_flag.store(true, Ordering::Relaxed);
+    let mut on_progress = monitor_handle.join().map_err(|_| "下载进度监听线程异常")?;
+    dl_result?;
+
+    let actual_size = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(expected_size);
+    on_progress(OtaDownloadProgress {
+        downloaded: actual_size,
+        total: actual_size.max(expected_size),
+        percent: 100,
+        speed_bps: 0,
+        stage: "verifying".into(),
+    });
 
     let expected = expected_sha256.trim().to_ascii_lowercase();
     if !expected.is_empty() {
@@ -360,6 +465,13 @@ pub fn download_and_verify_update(
 
     let _ = fs::remove_file(&final_path);
     fs::rename(&part_path, &final_path).map_err(|_| "保存更新包失败")?;
+    on_progress(OtaDownloadProgress {
+        downloaded: actual_size,
+        total: actual_size.max(expected_size),
+        percent: 100,
+        speed_bps: 0,
+        stage: "done".into(),
+    });
     Ok(final_path)
 }
 
@@ -535,5 +647,14 @@ mod tests {
         let hash = compute_file_sha256(&file).unwrap();
         assert_eq!(hash.len(), 64);
         assert_eq!(hash, compute_file_sha256(&file).unwrap());
+    }
+
+    #[test]
+    fn progress_percent_clamps_safely_before_completion() {
+        assert_eq!(calc_progress_percent(0, 0), 0);
+        assert_eq!(calc_progress_percent(0, 1000), 0);
+        assert_eq!(calc_progress_percent(500, 1000), 50);
+        assert_eq!(calc_progress_percent(1000, 1000), 99);
+        assert_eq!(calc_progress_percent(1500, 1000), 99);
     }
 }

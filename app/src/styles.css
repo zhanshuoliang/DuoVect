@@ -3623,6 +3623,45 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex-wrap: wrap;
 }
 
+.dv-ota-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.dv-ota-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--m3-on-surface-variant);
+}
+.dv-ota-progress-track {
+  position: relative;
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--m3-surface-container-highest);
+}
+@keyframes dvProgressIndet {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+.dv-ota-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--m3-primary), var(--m3-ok));
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dv-ota-progress-fill.verifying {
+  background: var(--m3-ok);
+}
+.dv-ota-progress-fill.indeterminate {
+  animation: dvProgressIndet 1.2s ease-in-out infinite;
+}
+
 /* ==================== 60FPS INTERACTIVE MICRO-ANIMATIONS ==================== */
 @keyframes dvStageIn {
   from {

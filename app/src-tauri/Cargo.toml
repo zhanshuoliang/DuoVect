@@ -1,6 +1,6 @@
 [package]
 name = "hopway"
-version = "4.28.0"
+version = "4.28.1"
 description = "DuoVect"
 edition = "2021"
 

@@ -282,6 +282,7 @@ export function App() {
   const [otaChecking, setOtaChecking] = useState(false);
   const [otaInstalling, setOtaInstalling] = useState(false);
   const [otaUrlInput, setOtaUrlInput] = useState("");
+  const [otaProgress, setOtaProgress] = useState(null);
   const [dismissedOtaVersion, setDismissedOtaVersion] = useState("");
   const [webdavUrlInput, setWebdavUrlInput] = useState("");
   const [webdavUserInput, setWebdavUserInput] = useState("");
@@ -650,6 +651,15 @@ export function App() {
         setOtaInfo(e.payload);
         if (e.payload.hasUpdate) {
           showToast(`发现 DuoVect 新版本 v${e.payload.latestVersion}，可在「设置」中一键升级`);
+        }
+      }
+    }).then((u) => { if (disposed) u(); else unsubs.push(u); });
+    listen("hopway:ota-progress", (e) => {
+      if (!disposed && e.payload) {
+        if (e.payload.stage === "done") {
+          setOtaProgress(null);
+        } else {
+          setOtaProgress(e.payload);
         }
       }
     }).then((u) => { if (disposed) u(); else unsubs.push(u); });
@@ -1371,7 +1381,42 @@ export function App() {
   const otaReady = otaState.status === "ready" && otaHasUpdate;
   const otaDownloading = otaState.status === "downloading" && otaHasUpdate;
   const otaAvailable = (otaState.status === "available" || otaHasUpdate) && !otaReady && !otaDownloading;
-  const showOtaFloatCard = !widgetView && (otaReady || otaAvailable) && otaHasUpdate && otaVer && dismissedOtaVersion !== otaVer;
+  const showOtaFloatCard = !widgetView && (otaReady || otaAvailable || otaDownloading || otaInstalling) && otaHasUpdate && otaVer && dismissedOtaVersion !== otaVer;
+
+  const fmtOtaSpeed = (bps) => {
+    if (!bps || bps <= 0) return "";
+    if (bps >= 1024 * 1024) return `${(bps / 1024 / 1024).toFixed(2)} MB/s`;
+    if (bps >= 1024) return `${(bps / 1024).toFixed(0)} KB/s`;
+    return `${bps} B/s`;
+  };
+
+  const renderOtaProgressBar = () => {
+    if (!otaDownloading && !otaInstalling) return null;
+    const isVerifying = otaProgress?.stage === "verifying";
+    const pct = otaProgress?.percent ?? 0;
+    const hasTotal = (otaProgress?.total || 0) > 0;
+    const speedText = fmtOtaSpeed(otaProgress?.speedBps || 0);
+    return (
+      <div className="dv-ota-progress">
+        <div className="dv-ota-progress-meta">
+          <span>{isVerifying ? t("ota.verifying") : t("ota.progressLabel")}</span>
+          <span className="mono">
+            {hasTotal
+              ? `${pct}% · ${fmtBytes(otaProgress.downloaded || 0)} / ${fmtBytes(otaProgress.total)}${speedText ? ` · ${speedText}` : ""}`
+              : otaProgress?.downloaded
+                ? `${fmtBytes(otaProgress.downloaded)}${speedText ? ` · ${speedText}` : ""}`
+                : "0%"}
+          </span>
+        </div>
+        <div className="dv-ota-progress-track">
+          <div
+            className={`dv-ota-progress-fill ${isVerifying ? "verifying" : !hasTotal ? "indeterminate" : ""}`}
+            style={{ width: isVerifying ? "100%" : hasTotal ? `${Math.max(4, pct)}%` : "35%" }}
+          />
+        </div>
+      </div>
+    );
+  };
 
   const handleApplyOrInstallOta = async () => {
     if (!native || otaInstalling) return;
@@ -1388,6 +1433,7 @@ export function App() {
         showToast(msg);
       }
     } catch (err) {
+      setOtaProgress(null);
       showToast(String(err));
     } finally {
       setOtaInstalling(false);
@@ -1429,7 +1475,9 @@ export function App() {
               {otaReady
                 ? t("ota.pillReady", { v: otaVer })
                 : otaDownloading
-                  ? t("ota.pillDownloading", { v: otaVer })
+                  ? otaProgress?.total > 0
+                    ? `v${otaVer} · ${otaProgress.percent}%`
+                    : t("ota.pillDownloading", { v: otaVer })
                   : t("ota.pillAvailable", { v: otaVer })}
             </button>
           )}
@@ -3340,6 +3388,12 @@ export function App() {
                         </div>
                       </div>
 
+                      {(otaDownloading || otaInstalling) && (
+                        <div className="fc-list-tile" style={{ display: "block" }}>
+                          {renderOtaProgressBar()}
+                        </div>
+                      )}
+
                       {otaHasUpdate && effectiveOtaInfo?.notes && (
                         <div className="fc-list-tile" style={{ alignItems: "flex-start" }}>
                           <div style={{ whiteSpace: "pre-wrap", fontSize: 12.5, color: "var(--m3-on-surface-variant)", lineHeight: 1.55 }}>
@@ -3702,6 +3756,7 @@ export function App() {
           {effectiveOtaInfo?.notes && (
             <div className="dv-ota-card-notes">{effectiveOtaInfo.notes}</div>
           )}
+          {renderOtaProgressBar()}
           {otaReady && overview.launchedCageAppIds?.length > 0 && (
             <div className="dv-ota-card-warn">{t("ota.cardAiWarn")}</div>
           )}

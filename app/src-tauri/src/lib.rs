@@ -2035,14 +2035,25 @@ async fn run_ota_check_and_prefetch(
     if auto_download {
         if let (Some(url), Ok(dir)) = (res.download_url.clone(), app_data_dir(app)) {
             let expected_sha = res.sha256.clone();
+            let expected_size = res.size;
             {
                 let mut ota = st.ota_state.lock().unwrap();
                 ota.status = "downloading".into();
             }
             emit_overview(app, st);
 
+            let app_ev = app.clone();
             let dl = tauri::async_runtime::spawn_blocking(move || {
-                updater::download_and_verify_update(&url, &expected_sha, &dir, proxy_port)
+                updater::download_and_verify_update_with_progress(
+                    &url,
+                    &expected_sha,
+                    expected_size,
+                    &dir,
+                    proxy_port,
+                    move |prog| {
+                        let _ = app_ev.emit("hopway:ota-progress", prog);
+                    },
+                )
             })
             .await;
 
@@ -2189,16 +2200,47 @@ async fn download_and_install_update(
     }
 
     let dir = app_data_dir(&app)?;
-    let proxy_port = {
+    let (proxy_port, expected_size) = {
         let cfg = state.config.lock().unwrap();
-        state.mihomo.is_running().then_some(cfg.daily_port)
+        let ota = state.ota_state.lock().unwrap();
+        (
+            state.mihomo.is_running().then_some(cfg.daily_port),
+            ota.info.as_ref().map(|i| i.size).unwrap_or(0),
+        )
     };
+    {
+        let mut ota = state.ota_state.lock().unwrap();
+        ota.status = "downloading".into();
+    }
+    emit_overview(&app, &state);
     state.gatekeeper.push_log("info", format!("正在下载 DuoVect OTA 更新包：{url}"));
-    let downloaded = tauri::async_runtime::spawn_blocking(move || {
-        updater::download_and_verify_update(&url, &sha256, &dir, proxy_port)
+    let app_ev = app.clone();
+    let dl = tauri::async_runtime::spawn_blocking(move || {
+        updater::download_and_verify_update_with_progress(
+            &url,
+            &sha256,
+            expected_size,
+            &dir,
+            proxy_port,
+            move |prog| {
+                let _ = app_ev.emit("hopway:ota-progress", prog);
+            },
+        )
     })
     .await
-    .map_err(|_| "下载更新任务异常终止")??;
+    .map_err(|_| "下载更新任务异常终止")?;
+    let downloaded = match dl {
+        Ok(p) => p,
+        Err(e) => {
+            {
+                let mut ota = state.ota_state.lock().unwrap();
+                ota.status = "available".into();
+                ota.last_error = Some(e.clone());
+            }
+            emit_overview(&app, &state);
+            return Err(e);
+        }
+    };
 
     apply_verified_update_path(&app, &state, &downloaded)
 }
