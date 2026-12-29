@@ -1,0 +1,21 @@
+DuoVect Brand & Asset Notice
+============================
+
+The source code of DuoVect is licensed under the MIT License (see LICENSE).
+
+However, the MIT License does NOT grant permission to use the "DuoVect" brand
+name, the "HopWay" legacy product name, or the official DuoVect Variant A
+("Interlock") logo, wordmark, tray icons, and website visual assets as the
+name or branding of a derivative product, fork, or third-party distribution.
+
+If you distribute a modified version or fork of this software:
+1. You must replace the product name, app icons, logos, and website branding
+   with your own distinct brand identity.
+2. You must not imply official endorsement, sponsorship, or affiliation with
+   the upstream DuoVect project or its maintainers.
+3. Unmodified redistributions must keep this NOTICE file intact.
+
+Android Release Signing Certificate SHA-256
+-------------------------------------------
+See `release-signing-certificate.sha256` at the repository root to verify
+authenticity of official DuoVect Android APK releases.

@@ -14,6 +14,7 @@ mod tray_assets;
 #[cfg(not(target_os = "android"))]
 mod tray_icon;
 mod updater;
+mod webdav;
 
 use serde::Serialize;
 use std::{
@@ -1610,6 +1611,29 @@ async fn update_settings(
                 cfg.android_power_mode = norm;
             }
         }
+        if let Some(v) = patch.lightweight_mode {
+            cfg.lightweight_mode = v;
+        }
+        if let Some(url) = patch.webdav_url {
+            cfg.webdav_url = url.trim().to_owned();
+        }
+        if let Some(u) = patch.webdav_username {
+            cfg.webdav_username = u.trim().to_owned();
+        }
+        if let Some(p) = patch.webdav_password {
+            // Leave empty in UI to keep existing saved password
+            if !p.is_empty() {
+                cfg.webdav_password = p;
+            }
+        }
+        if let Some(rp) = patch.webdav_path {
+            let trimmed = rp.trim();
+            cfg.webdav_path = if trimmed.is_empty() {
+                "duovect-sync.dat".into()
+            } else {
+                trimmed.to_owned()
+            };
+        }
         store::save(&path, &cfg)?;
         cfg.clone()
     };
@@ -2420,14 +2444,43 @@ async fn launch_caged_terminal(
 
 // ---------------- Window Controls ----------------
 
-#[tauri::command]
-fn show_main(app: tauri::AppHandle) {
-    #[cfg(not(target_os = "android"))]
+#[cfg(not(target_os = "android"))]
+fn create_or_show_main_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        return;
     }
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        "main",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("DuoVect · Net Cage")
+    .inner_size(1140.0, 720.0)
+    .min_inner_size(880.0, 580.0)
+    .center()
+    .decorations(false)
+    .transparent(true)
+    .shadow(false);
+    if let Ok(w) = builder.build() {
+        #[cfg(windows)]
+        {
+            let webview: &tauri::Webview<tauri::Wry> = w.as_ref();
+            update_window_region(&webview.window(), None);
+            let app_icon_hi = tauri::include_image!("icons/128x128.png");
+            let _ = w.set_icon(app_icon_hi);
+        }
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+#[tauri::command]
+fn show_main(app: tauri::AppHandle) {
+    #[cfg(not(target_os = "android"))]
+    create_or_show_main_window(&app);
     #[cfg(target_os = "android")]
     {
         let _ = &app;
@@ -2436,7 +2489,17 @@ fn show_main(app: tauri::AppHandle) {
 #[tauri::command]
 fn hide_main(app: tauri::AppHandle) {
     #[cfg(not(target_os = "android"))]
-    if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
+    if let Some(w) = app.get_webview_window("main") {
+        let lightweight = app
+            .try_state::<RuntimeState>()
+            .map(|st| st.config.lock().unwrap().lightweight_mode)
+            .unwrap_or(false);
+        if lightweight {
+            let _ = w.destroy();
+        } else {
+            let _ = w.hide();
+        }
+    }
     #[cfg(target_os = "android")]
     {
         let _ = &app;
@@ -2958,6 +3021,146 @@ async fn set_elevated_service_task(
 }
 
 #[tauri::command]
+async fn webdav_push_sync(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+) -> Result<String, String> {
+    let (base_url, username, password, remote_path, proxy_port, cfg_snapshot) = {
+        let cfg = state.config.lock().unwrap();
+        let p = state.mihomo.is_running().then_some(cfg.daily_port);
+        (
+            cfg.webdav_url.clone(),
+            cfg.webdav_username.clone(),
+            cfg.webdav_password.clone(),
+            cfg.webdav_path.clone(),
+            p,
+            cfg.clone(),
+        )
+    };
+    let uploaded_url = tauri::async_runtime::spawn_blocking(move || {
+        let mut portable = cfg_snapshot;
+        portable.core_binary_override = None;
+        portable.webdav_password = String::new();
+        portable.reconcile_selections();
+        let plain = serde_json::to_vec(&portable).map_err(|_| "无法序列化配置")?;
+        let encrypted = store::protect_portable(&plain, true)?;
+        webdav::upload_encrypted_seed(&base_url, &username, &password, &remote_path, &encrypted, proxy_port)
+    })
+    .await
+    .map_err(|_| "WebDAV 上传任务异常终止")??;
+
+    state.gatekeeper.push_log("ok", format!("已将加密配置 (HWP1) 同步至 WebDAV：{uploaded_url}"));
+    emit_overview(&app, &state);
+    Ok(uploaded_url)
+}
+
+#[tauri::command]
+async fn webdav_pull_sync(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+) -> Result<AppOverview, String> {
+    let path = config_file(&app)?;
+    let (base_url, username, password, remote_path, proxy_port) = {
+        let cfg = state.config.lock().unwrap();
+        let p = state.mihomo.is_running().then_some(cfg.daily_port);
+        (
+            cfg.webdav_url.clone(),
+            cfg.webdav_username.clone(),
+            cfg.webdav_password.clone(),
+            cfg.webdav_path.clone(),
+            p,
+        )
+    };
+    let imported: store::HopWayConfig = tauri::async_runtime::spawn_blocking(move || {
+        let bytes = webdav::download_encrypted_seed(&base_url, &username, &password, &remote_path, proxy_port)?;
+        let plain = store::protect_portable(&bytes, false)?;
+        let mut cfg: store::HopWayConfig = serde_json::from_slice(&plain)
+            .map_err(|_| "无法解析远端加密同步包内容")?;
+        cfg.core_binary_override = None;
+        cfg.reconcile_selections();
+        Ok::<_, String>(cfg)
+    })
+    .await
+    .map_err(|_| "WebDAV 拉取任务异常终止")??;
+
+    {
+        let mut cur = state.config.lock().unwrap();
+        let keep_url = cur.webdav_url.clone();
+        let keep_user = cur.webdav_username.clone();
+        let keep_pass = cur.webdav_password.clone();
+        let keep_path = cur.webdav_path.clone();
+        let mut next = imported;
+        // Preserve local WebDAV credentials on pull
+        if !keep_url.trim().is_empty() { next.webdav_url = keep_url; }
+        if !keep_user.trim().is_empty() { next.webdav_username = keep_user; }
+        if !keep_pass.is_empty() { next.webdav_password = keep_pass; }
+        if !keep_path.trim().is_empty() { next.webdav_path = keep_path; }
+        store::save(&path, &next)?;
+        sync_watchdog(&state, &next);
+        *cur = next;
+    }
+
+    state.gatekeeper.push_log("ok", "已从 WebDAV 拉取并合并加密配置 (HWP1)，本地 WebDAV 凭据已保留");
+    emit_overview(&app, &state);
+    build_overview(&app, &state)
+}
+
+#[tauri::command]
+async fn sync_dev_tool_proxies(
+    app: tauri::AppHandle,
+    state: State<'_, RuntimeState>,
+    enable: bool,
+) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, state, enable);
+        return Err("开发工具代理同步仅支持桌面端".into());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let port = state.config.lock().unwrap().daily_port;
+        let proxy_url = format!("http://127.0.0.1:{port}");
+        let proxy_url_c = proxy_url.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let run_git = |args: &[&str]| -> Result<(), String> {
+                let mut cmd = std::process::Command::new("git");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                let out = cmd.args(args).output().map_err(|e| format!("无法调用 git：{e}"))?;
+                // --unset returns exit code 5 when the key wasn't set; ignore that cleanly
+                if !out.status.success() && !(args.contains(&"--unset") && out.status.code() == Some(5)) {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                    return Err(format!("git 配置失败：{err}"));
+                }
+                Ok(())
+            };
+            if enable {
+                run_git(&["config", "--global", "http.proxy", &proxy_url_c])?;
+                run_git(&["config", "--global", "https.proxy", &proxy_url_c])?;
+            } else {
+                run_git(&["config", "--global", "--unset", "http.proxy"])?;
+                run_git(&["config", "--global", "--unset", "https.proxy"])?;
+            }
+            Ok::<_, String>(())
+        })
+        .await
+        .map_err(|_| "同步 Git 代理任务异常终止")??;
+
+        let msg = if enable {
+            format!("已同步 Git 全局代理 → {proxy_url}")
+        } else {
+            "已清除 Git 全局代理设置".into()
+        };
+        state.gatekeeper.push_log("ok", &msg);
+        emit_overview(&app, &state);
+        Ok(msg)
+    }
+}
+
+#[tauri::command]
 fn relaunch_as_admin(app: tauri::AppHandle, state: State<'_, RuntimeState>, enable_tun: bool) -> Result<(), String> {
     if enable_tun {
         let path = config_file(&app)?;
@@ -3022,11 +3225,150 @@ fn default_os_app_data_dir() -> Option<PathBuf> {
     }
 }
 
-fn try_run_cli_export() -> Option<i32> {
+#[cfg(not(target_os = "android"))]
+fn cli_local_api_request(method: &str, path: &str, port: u16) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().map_err(|_| "端口无效")?;
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2))
+        .map_err(|_| format!("无法连接本地 DuoVect API (127.0.0.1:{port})，请确认应用正在运行"))?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(12)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+    let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| format!("发送请求失败：{e}"))?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).map_err(|e| format!("读取响应失败：{e}"))?;
+    let raw = String::from_utf8_lossy(&buf);
+    if let Some((_, body)) = raw.split_once("\r\n\r\n") {
+        Ok(body.to_owned())
+    } else {
+        Ok(raw.to_string())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn cli_api_port() -> u16 {
+    default_os_app_data_dir()
+        .map(|d| d.join("hopway-v2.dat"))
+        .and_then(|p| store::load(&p).ok())
+        .map(|c| c.controller_port.saturating_add(1))
+        .unwrap_or(19098)
+}
+
+#[cfg(not(target_os = "android"))]
+fn spawn_local_agent_api(app: tauri::AppHandle, port: u16) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await else {
+            return;
+        };
+        loop {
+            let Ok((mut socket, peer)) = listener.accept().await else {
+                continue;
+            };
+            if !peer.ip().is_loopback() {
+                continue;
+            }
+            let app_c = app.clone();
+            tauri::async_runtime::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = vec![0u8; 4096];
+                let Ok(n) = socket.read(&mut buf).await else { return };
+                if n == 0 { return; }
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let first = head.lines().next().unwrap_or("");
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let target = parts.next().unwrap_or("/");
+                let (path, query) = target.split_once('?').unwrap_or((target, ""));
+
+                let (status_line, json_body) = match (method, path) {
+                    ("GET", "/status") => {
+                        if let Some(st) = app_c.try_state::<RuntimeState>() {
+                            let cfg = st.config.lock().unwrap().clone();
+                            let gate = st.gatekeeper.snapshot();
+                            let payload = serde_json::json!({
+                                "version": env!("CARGO_PKG_VERSION"),
+                                "coreRunning": st.mihomo.is_running(),
+                                "gateState": gate.state,
+                                "observedIp": gate.observed_ip,
+                                "pinnedIp": cfg.effective_pinned_ip(),
+                                "dailyMode": cfg.daily_mode,
+                                "tunEnabled": cfg.tun_enabled,
+                                "dailyPort": cfg.daily_port,
+                                "cagePort": cfg.cage_port,
+                                "apiPort": cfg.controller_port.saturating_add(1),
+                                "activeRelay": cfg.active_relay,
+                                "hasActiveExit": cfg.resolve_active_exit().is_some(),
+                                "lightweightMode": cfg.lightweight_mode,
+                            });
+                            ("200 OK", serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into()))
+                        } else {
+                            ("503 Service Unavailable", r#"{"error":"runtime_not_ready"}"#.into())
+                        }
+                    }
+                    ("POST", "/probe") => {
+                        if let Some(st) = app_c.try_state::<RuntimeState>() {
+                            st.gatekeeper.trigger_probe();
+                            let gate = st.gatekeeper.snapshot();
+                            let payload = serde_json::json!({
+                                "ok": true,
+                                "gateState": gate.state,
+                                "observedIp": gate.observed_ip,
+                            });
+                            ("200 OK", serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into()))
+                        } else {
+                            ("503 Service Unavailable", r#"{"error":"runtime_not_ready"}"#.into())
+                        }
+                    }
+                    ("GET", "/trace") => {
+                        let domain = query
+                            .split('&')
+                            .find_map(|kv| kv.strip_prefix("domain="))
+                            .unwrap_or("")
+                            .replace("%2F", "/")
+                            .replace("%2f", "/")
+                            .trim()
+                            .to_owned();
+                        if domain.is_empty() {
+                            ("400 Bad Request", r#"{"error":"missing domain query parameter"}"#.into())
+                        } else if let Some(st) = app_c.try_state::<RuntimeState>() {
+                            let cfg = st.config.lock().unwrap().clone();
+                            let core_running = st.mihomo.is_running();
+                            let gate_ip = st.gatekeeper.snapshot().observed_ip;
+                            let res = tauri::async_runtime::spawn_blocking(move || {
+                                diagnostics::trace_domain_route(&domain, &cfg, core_running, gate_ip)
+                            })
+                            .await;
+                            match res {
+                                Ok(Ok(trace)) => ("200 OK", serde_json::to_string(&trace).unwrap_or_else(|_| "{}".into())),
+                                Ok(Err(e)) => ("400 Bad Request", serde_json::json!({"error": e}).to_string()),
+                                Err(_) => ("500 Internal Server Error", r#"{"error":"trace_failed"}"#.into()),
+                            }
+                        } else {
+                            ("503 Service Unavailable", r#"{"error":"runtime_not_ready"}"#.into())
+                        }
+                    }
+                    _ => ("404 Not Found", r#"{"error":"not_found"}"#.into()),
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+}
+
+fn try_run_cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     let mut export_out: Option<PathBuf> = None;
     let mut export_meta: Option<PathBuf> = None;
     let mut source_cfg: Option<PathBuf> = None;
+    let mut do_status = false;
+    let mut do_probe = false;
+    let mut trace_domain: Option<String> = None;
     let mut i = 1usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -3042,9 +3384,44 @@ fn try_run_cli_export() -> Option<i32> {
                 source_cfg = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            "--status" => {
+                do_status = true;
+                i += 1;
+            }
+            "--probe" => {
+                do_probe = true;
+                i += 1;
+            }
+            "--trace" if i + 1 < args.len() => {
+                trace_domain = Some(args[i + 1].clone());
+                i += 2;
+            }
             _ => i += 1,
         }
     }
+    #[cfg(not(target_os = "android"))]
+    if do_status || do_probe || trace_domain.is_some() {
+        let port = cli_api_port();
+        let res = if do_status {
+            cli_local_api_request("GET", "/status", port)
+        } else if do_probe {
+            cli_local_api_request("POST", "/probe", port)
+        } else {
+            let d = trace_domain.unwrap_or_default();
+            cli_local_api_request("GET", &format!("/trace?domain={d}"), port)
+        };
+        return match res {
+            Ok(body) => {
+                println!("{body}");
+                Some(0)
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                Some(1)
+            }
+        };
+    }
+    let _ = (do_status, do_probe, trace_domain);
     let out_path = export_out?;
     let src_path = match source_cfg.or_else(|| default_os_app_data_dir().map(|d| d.join("hopway-v2.dat"))) {
         Some(p) if p.is_file() => p,
@@ -3084,7 +3461,7 @@ fn try_run_cli_export() -> Option<i32> {
 }
 
 pub fn run_desktop_or_cli() {
-    if let Some(code) = try_run_cli_export() {
+    if let Some(code) = try_run_cli() {
         std::process::exit(code);
     }
     run();
@@ -3265,6 +3642,53 @@ pub fn run() {
                 initial_tray_style.0,
                 initial_tray_style.1,
             );
+
+            // Localhost-only read-only Agent Status API (default 127.0.0.1:19098)
+            #[cfg(not(target_os = "android"))]
+            spawn_local_agent_api(app.handle().clone(), initial_cfg.controller_port.saturating_add(1));
+
+            // Background sleep/wake watcher: detect wall-clock jumps (>= 25s over a 5s tick)
+            #[cfg(not(target_os = "android"))]
+            {
+                let wake_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut last_wall = std::time::SystemTime::now();
+                    let mut last_mono = std::time::Instant::now();
+                    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
+                    ticker.tick().await;
+                    loop {
+                        ticker.tick().await;
+                        let now_wall = std::time::SystemTime::now();
+                        let now_mono = std::time::Instant::now();
+                        let wall_elapsed = now_wall.duration_since(last_wall).unwrap_or_default();
+                        let mono_elapsed = now_mono.saturating_duration_since(last_mono);
+                        last_wall = now_wall;
+                        last_mono = now_mono;
+                        if wall_elapsed >= std::time::Duration::from_secs(25)
+                            || wall_elapsed > mono_elapsed + std::time::Duration::from_secs(20)
+                        {
+                            sysproxy::flush_system_dns();
+                            diagnostics::invalidate_tun_check_cache();
+                            if let Some(st) = wake_app.try_state::<RuntimeState>() {
+                                st.failover_log.record(
+                                    "sleep_resume",
+                                    true,
+                                    None,
+                                    None,
+                                    Some(wall_elapsed.as_millis() as u64),
+                                    format!("检测到系统休眠唤醒（跨越 {} 秒），已刷新 DNS 并触发门卫复检", wall_elapsed.as_secs()),
+                                );
+                                st.gatekeeper.push_log(
+                                    "info",
+                                    format!("检测到系统唤醒（跨越 {} 秒），已自动刷新 DNS 缓存并重新校验出口", wall_elapsed.as_secs()),
+                                );
+                                st.gatekeeper.trigger_probe();
+                                emit_overview(&wake_app, &st);
+                            }
+                        }
+                    }
+                });
+            }
 
             // Background persistent OTA loop: startup check (12s) -> retry on error (60s) -> 2h periodic polling
             let ota_app = app.handle().clone();
@@ -3845,7 +4269,20 @@ pub fn run() {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                if window.label() == "main" {
+                    let lightweight = window
+                        .app_handle()
+                        .try_state::<RuntimeState>()
+                        .map(|st| st.config.lock().unwrap().lightweight_mode)
+                        .unwrap_or(false);
+                    if lightweight {
+                        let _ = window.destroy();
+                    } else {
+                        let _ = window.hide();
+                    }
+                } else {
+                    let _ = window.hide();
+                }
             }
             }
         })
@@ -3913,14 +4350,28 @@ pub fn run() {
             get_failover_events,
             clear_failover_events,
             set_elevated_service_task,
+            webdav_push_sync,
+            webdav_pull_sync,
+            sync_dev_tool_proxies,
         ])
         .build(tauri::generate_context!())
         .expect("DuoVect failed to build")
         .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(st) = app_handle.try_state::<RuntimeState>() {
-                    cleanup_on_exit(&st);
+            match event {
+                tauri::RunEvent::ExitRequested { api, .. } => {
+                    // Keep tray + Mihomo + Gatekeeper alive when lightweight mode destroys the main window
+                    if let Some(st) = app_handle.try_state::<RuntimeState>() {
+                        if !st.exit_cleaned.load(Ordering::SeqCst) {
+                            api.prevent_exit();
+                        }
+                    }
                 }
+                tauri::RunEvent::Exit => {
+                    if let Some(st) = app_handle.try_state::<RuntimeState>() {
+                        cleanup_on_exit(&st);
+                    }
+                }
+                _ => {}
             }
         });
 }

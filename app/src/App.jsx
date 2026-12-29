@@ -283,6 +283,10 @@ export function App() {
   const [otaInstalling, setOtaInstalling] = useState(false);
   const [otaUrlInput, setOtaUrlInput] = useState("");
   const [dismissedOtaVersion, setDismissedOtaVersion] = useState("");
+  const [webdavUrlInput, setWebdavUrlInput] = useState("");
+  const [webdavUserInput, setWebdavUserInput] = useState("");
+  const [webdavPassInput, setWebdavPassInput] = useState("");
+  const [webdavPathInput, setWebdavPathInput] = useState("duovect-sync.dat");
 
   // Proxies search/filter & latency
   const [searchText, setSearchText] = useState("");
@@ -387,6 +391,9 @@ export function App() {
       setManualPinInput(data.store.manualPinnedIp || "");
       setDailyPortInput(String(data.store.dailyPort || 7897));
       setOtaUrlInput(data.store.updateManifestUrl || "");
+      setWebdavUrlInput(data.store.webdavUrl || "");
+      setWebdavUserInput(data.store.webdavUsername || "");
+      setWebdavPathInput(data.store.webdavPath || "duovect-sync.dat");
       if (data.store.uiLanguage) {
         setLangMode(data.store.uiLanguage);
         localStorage.setItem(LANG_KEY, data.store.uiLanguage);
@@ -2973,6 +2980,27 @@ export function App() {
 
                           <div className="fc-list-tile">
                             <div>
+                              <div className="fc-tile-title">{t("settings.lightweightMode")}</div>
+                              <div className="fc-tile-sub">{t("settings.lightweightModeSub")}</div>
+                            </div>
+                            <button
+                              className={`fc-switch ${overview.store.lightweightMode ? "on" : ""}`}
+                              disabled={busy}
+                              onClick={() => {
+                                const next = !overview.store.lightweightMode;
+                                if (!native) {
+                                  setOverview((p) => ({ ...p, store: { ...p.store, lightweightMode: next } }));
+                                  return;
+                                }
+                                void runAction(() => invoke("update_settings", { patch: { lightweightMode: next } }), t("settings.lightweightMode"));
+                              }}
+                            >
+                              <span className="fc-switch-thumb">{overview.store.lightweightMode ? "✓" : ""}</span>
+                            </button>
+                          </div>
+
+                          <div className="fc-list-tile">
+                            <div>
                               <div className="fc-tile-title">{t("settings.showWidget")}</div>
                               <div className="fc-tile-sub">{t("settings.showWidgetSub")}</div>
                             </div>
@@ -3278,6 +3306,144 @@ export function App() {
                         <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
                       </button>
                     </div>
+
+                    {overview.platform !== "android" && (
+                      <div className="fc-section-card" style={{ marginTop: 14 }}>
+                        <details>
+                          <summary className="fc-tile-sub" style={{ cursor: "pointer", userSelect: "none", fontWeight: 600, fontSize: 14, color: "var(--m3-on-surface)" }}>
+                            {t("settings.webdavTitle")}
+                          </summary>
+                          <div className="fc-tile-sub" style={{ marginTop: 6 }}>{t("settings.webdavSub")}</div>
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+                            <input
+                              className="hw-input"
+                              placeholder={`${t("settings.webdavUrl")} (https://dav.example.com/dav)`}
+                              value={webdavUrlInput}
+                              onChange={(e) => setWebdavUrlInput(e.target.value)}
+                            />
+                            <input
+                              className="hw-input"
+                              placeholder={t("settings.webdavPath")}
+                              value={webdavPathInput}
+                              onChange={(e) => setWebdavPathInput(e.target.value)}
+                            />
+                            <input
+                              className="hw-input"
+                              placeholder={t("settings.webdavUser")}
+                              value={webdavUserInput}
+                              onChange={(e) => setWebdavUserInput(e.target.value)}
+                            />
+                            <input
+                              className="hw-input"
+                              type="password"
+                              placeholder={overview.store.webdavHasPassword ? t("settings.webdavPassSaved") : t("settings.webdavPass")}
+                              value={webdavPassInput}
+                              onChange={(e) => setWebdavPassInput(e.target.value)}
+                            />
+                          </div>
+                          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                            <button
+                              className="btn ghost sm"
+                              disabled={busy}
+                              onClick={() => {
+                                if (!native) return;
+                                const patch = {
+                                  webdavUrl: webdavUrlInput.trim(),
+                                  webdavUsername: webdavUserInput.trim(),
+                                  webdavPath: webdavPathInput.trim() || "duovect-sync.dat",
+                                };
+                                if (webdavPassInput.length > 0) {
+                                  patch.webdavPassword = webdavPassInput;
+                                }
+                                void runAction(async () => {
+                                  const res = await invoke("update_settings", { patch });
+                                  setWebdavPassInput("");
+                                  return res;
+                                }, t("common.save"));
+                              }}
+                            >
+                              {t("common.save")}
+                            </button>
+                            <button
+                              className="btn primary sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (!native) return;
+                                setBusy(true);
+                                try {
+                                  const url = await invoke("webdav_push_sync");
+                                  showToast(`${t("settings.webdavPushOk")}: ${url}`);
+                                } catch (err) {
+                                  showToast(String(err));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              {t("settings.webdavPush")}
+                            </button>
+                            <button
+                              className="btn ghost sm"
+                              disabled={busy}
+                              onClick={() => native && runAction(() => invoke("webdav_pull_sync"), t("settings.webdavPullOk"))}
+                            >
+                              {t("settings.webdavPull")}
+                            </button>
+                          </div>
+                        </details>
+
+                        <div className="fc-list-tile" style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--m3-outline-variant)" }}>
+                          <div>
+                            <div className="fc-tile-title">{t("settings.devProxyTitle")}</div>
+                            <div className="fc-tile-sub">{t("settings.devProxySub", { port: overview.store.dailyPort || 7897 })}</div>
+                          </div>
+                          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                            <button
+                              className="btn primary sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (!native) return;
+                                setBusy(true);
+                                try {
+                                  showToast(await invoke("sync_dev_tool_proxies", { enable: true }));
+                                } catch (err) {
+                                  showToast(String(err));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              {t("settings.devProxySync")}
+                            </button>
+                            <button
+                              className="btn ghost sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (!native) return;
+                                setBusy(true);
+                                try {
+                                  showToast(await invoke("sync_dev_tool_proxies", { enable: false }));
+                                } catch (err) {
+                                  showToast(String(err));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              {t("settings.devProxyClear")}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="fc-list-tile" style={{ marginTop: 8 }}>
+                          <div>
+                            <div className="fc-tile-title">{t("settings.agentApiTitle")}</div>
+                            <div className="fc-tile-sub mono">{t("settings.agentApiSub", { port: (overview.store.controllerPort || 19097) + 1 })}</div>
+                          </div>
+                          <span className="pill ok" style={{ flexShrink: 0 }}>127.0.0.1</span>
+                        </div>
+                      </div>
+                    )}
                   </>
                 )}
               </>
