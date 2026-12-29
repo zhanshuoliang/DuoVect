@@ -3622,3 +3622,150 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* ==================== 60FPS INTERACTIVE MICRO-ANIMATIONS ==================== */
+@keyframes dvStageIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dvToastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes dvOtaSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dvPillPop {
+  from {
+    transform: scale(0.86);
+    opacity: 0.6;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.dv-stage-enter {
+  animation: dvStageIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dv-stage-fill {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 100%;
+  height: 100%;
+}
+
+.fc-btn,
+.hw-ghost-pill,
+.hw-ai-flat-btn,
+.fc-chip,
+.fc-tab,
+.fc-settings-tab,
+.fc-tool-card,
+.fc-node-card {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 180ms ease,
+    color 160ms ease;
+}
+
+.fc-btn:not(:disabled):active,
+.hw-ghost-pill:not(:disabled):active,
+.hw-ai-flat-btn:not(:disabled):active,
+.fc-chip:active,
+.fc-tab:active,
+.fc-settings-tab:active,
+.fc-tool-card:active,
+.fc-node-card:active {
+  transform: scale(0.97);
+}
+
+.fc-tool-card:hover,
+.fc-node-card:hover,
+.hw-ai-flat-btn:not(:disabled):hover {
+  transform: translateY(-1px);
+}
+
+.fc-switch-thumb {
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 180ms ease,
+    color 160ms ease;
+}
+
+.fc-rail-item.active .fc-rail-pill {
+  animation: dvPillPop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dv-conn-row,
+.dv-target-card,
+.dv-hop-step,
+.fc-list-tile {
+  transition: background-color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dv-target-card:hover,
+.dv-hop-step:hover {
+  transform: translateY(-1px);
+}
+
+.m3-toast,
+.fc-toast {
+  animation: dvToastIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dv-ota-card {
+  animation: dvOtaSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dv-stage-enter,
+  .fc-rail-item.active .fc-rail-pill,
+  .m3-toast,
+  .fc-toast,
+  .dv-ota-card {
+    animation: none !important;
+  }
+  .fc-btn,
+  .hw-ghost-pill,
+  .hw-ai-flat-btn,
+  .fc-chip,
+  .fc-tab,
+  .fc-settings-tab,
+  .fc-tool-card,
+  .fc-node-card,
+  .fc-switch-thumb,
+  .dv-conn-row,
+  .dv-target-card,
+  .dv-hop-step,
+  .fc-list-tile {
+    transition: none !important;
+  }
+}

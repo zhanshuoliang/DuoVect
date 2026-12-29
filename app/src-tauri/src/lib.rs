@@ -2874,6 +2874,9 @@ async fn list_active_connections(
         Ok(diagnostics::ConnectionsSnapshot {
             upload_total: 0,
             download_total: 0,
+            hop2_bytes: 0,
+            hop1_bytes: 0,
+            direct_bytes: 0,
             connections: Vec::new(),
             custom_rules,
         })
@@ -2986,6 +2989,21 @@ async fn run_ai_leak_audit(
     })
     .await
     .map_err(|_| "AI 与防泄漏体检执行失败".to_owned())
+}
+
+#[tauri::command]
+async fn run_bandwidth_test(
+    state: State<'_, RuntimeState>,
+    channel: String,
+) -> Result<diagnostics::BandwidthTestResult, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let core_running = state.mihomo.is_running();
+    let gate_open = state.gatekeeper.snapshot().state == "open";
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::run_bandwidth_test(&cfg, core_running, gate_open, &channel)
+    })
+    .await
+    .map_err(|_| "带宽测速任务异常终止".to_owned())?
 }
 
 #[tauri::command]
@@ -4347,6 +4365,7 @@ pub fn run() {
             remove_bypass_rule,
             trace_domain_route,
             run_ai_leak_audit,
+            run_bandwidth_test,
             get_failover_events,
             clear_failover_events,
             set_elevated_service_task,

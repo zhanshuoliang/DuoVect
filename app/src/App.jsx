@@ -6,7 +6,7 @@ import {
   IconAdjustmentsHorizontal, IconAlertTriangleFilled, IconArrowRight, IconArrowsShuffle,
   IconBoltFilled, IconCheck, IconChevronRight, IconCompass, IconCopy, IconCpu,
   IconDeviceDesktop, IconExternalLink, IconFileText, IconFolder, IconFolderOpen, IconGauge,
-  IconLoader2, IconLock, IconMinus, IconMoon, IconMoonFilled, IconPalette, IconPencil,
+  IconLoader2, IconLock, IconMinus, IconMoon, IconMoonFilled, IconPencil,
   IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlus, IconRefresh, IconSearch, IconSettings,
   IconShieldCheck, IconSquare, IconStar, IconStarFilled, IconSun, IconSunFilled, IconTerminal2, IconTrash,
   IconWorld, IconX,
@@ -19,8 +19,8 @@ import titleLight from "./assets/duovect/title-on-light.svg";
 import titleDark from "./assets/duovect/title-on-dark.svg";
 import { LANG_KEY, makeT, resolveLang } from "./i18n.js";
 import {
-  AddProfileMenuDialog, CheckupSheet, CoreLogsSheet, FirewallSheet,
-  RulesSheet, ThemeSheet,
+  AddProfileMenuDialog, CoreLogsSheet, FirewallSheet,
+  RulesSheet,
 } from "./SideSheets.jsx";
 
 const native = isTauri();
@@ -313,6 +313,8 @@ export function App() {
   const [traceResult, setTraceResult] = useState(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditReport, setAuditReport] = useState(null);
+  const [speedTesting, setSpeedTesting] = useState(false);
+  const [speedResult, setSpeedResult] = useState(null);
   const [failoverEvents, setFailoverEvents] = useState([]);
   const [androidPkgInput, setAndroidPkgInput] = useState("");
   const [settingsTab, setSettingsTab] = useState("general");
@@ -556,6 +558,29 @@ export function App() {
       setAuditLoading(false);
     }
   }, [overview.gate.observedIp, showToast]);
+
+  const handleBandwidthTest = useCallback(async (channel) => {
+    setSpeedTesting(true);
+    try {
+      if (!native) {
+        setSpeedResult({
+          channel,
+          bytesDownloaded: 4194304,
+          durationMs: channel === "cage" ? 1120 : 480,
+          mbps: channel === "cage" ? 29.96 : 69.91,
+          targetUrl: "https://speed.cloudflare.com/__down?bytes=4194304",
+          detail: channel === "cage" ? "29.96 Mbps · 1120 ms" : "69.91 Mbps · 480 ms",
+        });
+        return;
+      }
+      const res = await invoke("run_bandwidth_test", { channel });
+      setSpeedResult(res);
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      setSpeedTesting(false);
+    }
+  }, [showToast]);
 
   useEffect(() => {
     if (page !== "logs") return;
@@ -1408,10 +1433,8 @@ export function App() {
                   : t("ota.pillAvailable", { v: otaVer })}
             </button>
           )}
-          <button className="fc-win-btn" onClick={() => setActiveSheet("theme")} title={t("title.theme")}><IconPalette size={16} stroke={1.8} /></button>
           {!isAndroid && (
             <>
-              <button className="fc-win-btn" onClick={() => native && invoke("show_widget")} title={t("title.widget")}><IconLock size={15} stroke={1.85} /></button>
               <button className="fc-win-btn" onClick={() => native && invoke("minimize_main")} title="最小化"><IconMinus size={15} stroke={1.85} /></button>
               <button className="fc-win-btn" onClick={() => native && invoke("toggle_maximize_main").then(setMaximized)} title="最大化"><IconSquare size={13} stroke={1.85} /></button>
               <button className="fc-win-btn close" onClick={() => native && invoke("hide_main")} title="隐藏到托盘"><IconX size={15} stroke={1.85} /></button>
@@ -1443,6 +1466,7 @@ export function App() {
 
         {/* Main Content Stage */}
         <main className={`fc-stage ${page === "dashboard" ? "page-dashboard" : ""}`}>
+          <div key={page} className={`dv-stage-enter ${page === "dashboard" ? "dv-stage-fill" : ""}`}>
           {/* ==================== PAGE 1: DASHBOARD (OBSIDIAN RADAR HUD) ==================== */}
           {page === "dashboard" && (
             <>
@@ -1484,9 +1508,10 @@ export function App() {
                     }
                   }, "已同步订阅并复检出口")
                 }
-                onNavigate={(nextPage, nextProxyTab) => {
+                onNavigate={(nextPage, nextProxyTab, nextLogsSubTab) => {
                   setPage(nextPage);
                   if (nextProxyTab) setProxyTab(nextProxyTab);
+                  if (nextLogsSubTab) setLogsSubTab(nextLogsSubTab);
                 }}
                 onLaunchApp={handleLaunchApp}
                 onLaunchAndroidApp={handleLaunchAndroidApp}
@@ -1513,25 +1538,21 @@ export function App() {
                   {proxyTab === "relay" && (
                     <button className="fc-btn tonal sm" disabled={testingDelays || !overview.core.running} onClick={handleTestAllDelays}>
                       {testingDelays ? <IconLoader2 size={15} stroke={2.1} className="spin" /> : <IconBoltFilled size={15} />}
-                      <span>{testingDelays ? "测速中..." : "节点测速"}</span>
+                      <span>{testingDelays ? t("proxies.testing") : t("proxies.testAll")}</span>
                     </button>
                   )}
-                  <button className="fc-btn outlined sm" onClick={() => setActiveSheet("theme")}>
-                    <IconPalette size={15} stroke={1.85} />
-                    <span>外观与主题</span>
-                  </button>
                 </div>
               </div>
 
               <div className="fc-tabs">
                 <button className={`fc-tab ${proxyTab === "relay" ? "active" : ""}`} onClick={() => setProxyTab("relay")}>
-                  第一跳 · 中转节点 ({overview.store.relayNodes.length})
+                  {t("proxies.tabRelay", { n: overview.store.relayNodes.length })}
                 </button>
                 <button className={`fc-tab ${proxyTab === "exit" ? "active" : ""}`} onClick={() => setProxyTab("exit")}>
-                  第二跳 · 静态出口 ({overview.store.exitNodes.length})
+                  {t("proxies.tabExit", { n: overview.store.exitNodes.length })}
                 </button>
                 <button className={`fc-tab ${proxyTab === "fallback" ? "active" : ""}`} onClick={() => setProxyTab("fallback")}>
-                  故障转移池 ({starredRelays.length})
+                  {t("proxies.tabFallback", { n: starredRelays.length })}
                 </button>
               </div>
 
@@ -1540,15 +1561,15 @@ export function App() {
                   <div className="fc-filter-bar">
                     <div className="fc-search">
                       <IconSearch size={15} stroke={1.9} />
-                      <input value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="搜索节点..." />
+                      <input value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder={t("proxies.search")} />
                     </div>
                     {[
-                      ["all", "全部"],
-                      ["hk", "香港"],
-                      ["jp", "日本"],
-                      ["sg", "新加坡"],
-                      ["tw", "台湾"],
-                      ["us", "美国"],
+                      ["all", t("proxies.regionAll")],
+                      ["hk", t("proxies.regionHk")],
+                      ["jp", t("proxies.regionJp")],
+                      ["sg", t("proxies.regionSg")],
+                      ["tw", t("proxies.regionTw")],
+                      ["us", t("proxies.regionUs")],
                     ].map(([code, label]) => (
                       <button key={code} className={`fc-chip ${regionFilter === code ? "active" : ""}`} onClick={() => setRegionFilter(code)}>
                         {regionFilter === code && <IconCheck size={13} stroke={2.4} />}
@@ -1559,9 +1580,9 @@ export function App() {
 
                   {filteredRelays.length === 0 ? (
                     <div className="fc-card tonal" style={{ padding: 24, alignItems: "flex-start" }}>
-                      <div style={{ fontSize: 15, fontWeight: 700 }}>没有匹配的中转节点</div>
-                      <p className="m3-muted">可以前往「配置」页添加良心云等机场订阅，或清空上方筛选条件。</p>
-                      <button className="fc-btn filled sm" onClick={() => setPage("profiles")}>前往配置订阅</button>
+                      <div style={{ fontSize: 15, fontWeight: 700 }}>{t("proxies.emptyTitle")}</div>
+                      <p className="m3-muted">{t("proxies.emptySub")}</p>
+                      <button className="fc-btn filled sm" onClick={() => setPage("profiles")}>{t("proxies.goProfiles")}</button>
                     </div>
                   ) : (
                     <div className="fc-node-grid">
@@ -1582,14 +1603,14 @@ export function App() {
                                 <span>{node.name}</span>
                               </div>
                               <div className="fc-node-sub">
-                                {node.protocol.toUpperCase()}{selected ? " · 当前中转" : ""}
+                                {node.protocol.toUpperCase()}{selected ? t("proxies.currentRelay") : ""}
                               </div>
                             </div>
                             <div className="fc-node-foot">
                               <button
                                 className={`mono ${isPending ? "fc-delay-muted" : ms > 0 ? (ms < 120 ? "fc-delay-ok" : "fc-delay-warn") : "fc-delay-muted"}`}
                                 style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 4px", borderRadius: 6 }}
-                                title="点击单独测试此节点延迟"
+                                title={t("proxies.testOneTitle")}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   void handleTestSingleDelay(node.name);
@@ -1597,13 +1618,13 @@ export function App() {
                               >
                                 {isPending ? <IconLoader2 size={13} stroke={2.2} className="spin" /> : <IconBoltFilled size={13} />}
                                 <span>
-                                  {isPending ? "测速中..." : ms > 0 ? `${ms} ms` : ms === -1 ? "超时" : "测速"}
+                                  {isPending ? t("proxies.testing") : ms > 0 ? `${ms} ms` : ms === -1 ? t("proxies.timeout") : t("proxies.testOne")}
                                 </span>
                               </button>
                               <button
                                 className="fc-icon-btn"
                                 style={{ width: 28, height: 28, color: node.starred ? "var(--m3-warn)" : "var(--m3-outline)" }}
-                                title={node.starred ? "移出故障转移优先池" : "加入故障转移优先池"}
+                                title={node.starred ? t("proxies.starRemove") : t("proxies.starAdd")}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (native) void runAction(() => invoke("toggle_fallback_star", { relayName: node.name }));
@@ -2569,6 +2590,35 @@ export function App() {
                         </button>
                       </div>
 
+                      {(() => {
+                        const h2 = connSnap.hop2Bytes || 0;
+                        const h1 = connSnap.hop1Bytes || 0;
+                        const dr = connSnap.directBytes || 0;
+                        const sum = h2 + h1 + dr;
+                        const pct = (n) => (sum > 0 ? Math.round((n / sum) * 100) : 0);
+                        return (
+                          <div className="fc-card tonal" style={{ padding: "12px 16px", marginBottom: 12, gap: 8 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "var(--m3-on-surface-variant)", flexWrap: "wrap", gap: 8 }}>
+                              <span style={{ fontWeight: 700 }}>{t("conn.channelSplit")}</span>
+                              <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }} className="mono">
+                                <span><span className="dv-route-badge hop2">{t("conn.hop2")}</span> {fmtBytes(h2)} ({pct(h2)}%)</span>
+                                <span><span className="dv-route-badge hop1">{t("conn.hop1")}</span> {fmtBytes(h1)} ({pct(h1)}%)</span>
+                                <span><span className="dv-route-badge direct">{t("conn.direct")}</span> {fmtBytes(dr)} ({pct(dr)}%)</span>
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", height: 6, borderRadius: 999, overflow: "hidden", background: "var(--m3-surface-container-highest)" }}>
+                              {sum > 0 && (
+                                <>
+                                  <div style={{ width: `${(h2 / sum) * 100}%`, background: "var(--m3-ok)" }} />
+                                  <div style={{ width: `${(h1 / sum) * 100}%`, background: "var(--m3-primary)" }} />
+                                  <div style={{ width: `${(dr / sum) * 100}%`, background: "var(--m3-outline)" }} />
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {customRules.length > 0 && (
                         <div className="fc-card tonal" style={{ padding: "12px 16px", marginBottom: 14, gap: 8 }}>
                           <div style={{ fontSize: 12, fontWeight: 700, color: "var(--m3-on-surface-variant)" }}>
@@ -2703,14 +2753,64 @@ export function App() {
                               <small>{t("diag.score")}</small>
                             </div>
                             <div className="dv-target-grid">
-                              {(auditReport.targets || []).map((tg) => (
-                                <div key={tg.id} className={`dv-target-card ${tg.ok ? "ok" : "err"}`}>
-                                  <div className="dv-target-name">{tg.name}</div>
-                                  <div className="dv-target-detail mono">{tg.detail}</div>
-                                </div>
-                              ))}
+                              {(auditReport.targets || []).map((tg) => {
+                                const st = tg.status || (tg.ok ? "ok" : "err");
+                                return (
+                                  <div key={tg.id} className={`dv-target-card ${st === "ok" ? "ok" : "err"}`}>
+                                    <div className="dv-target-name" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                                      <span>{tg.name}</span>
+                                      {st === "restricted" && <span className="dv-route-badge hop1" style={{ fontSize: 10 }}>{t("diag.targetRestricted")}</span>}
+                                    </div>
+                                    <div className="dv-target-detail mono">{tg.detail}</div>
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
+
+                          {auditReport.ipPurity && (() => {
+                            const p = auditReport.ipPurity;
+                            const riskLabel = p.risk === "low" ? t("diag.purityRiskLow") : p.risk === "medium" ? t("diag.purityRiskMed") : p.risk === "high" ? t("diag.purityRiskHigh") : t("diag.purityRiskUnknown");
+                            const verdictLabel = p.verdict === "multi_verified" ? t("diag.purityVerdictMulti") : p.verdict === "dual_verified" ? t("diag.purityVerdictDual") : p.verdict === "conflict" ? t("diag.purityVerdictConflict") : p.verdict === "unavailable" ? t("diag.purityVerdictUnavailable") : t("diag.purityVerdictSingle");
+                            return (
+                              <div className="fc-card tonal" style={{ padding: "14px 16px", gap: 10 }}>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                    <span style={{ fontSize: 13.5, fontWeight: 700 }}>{t("diag.purityTitle")}</span>
+                                    {p.ip && <span className="mono" style={{ fontSize: 12.5, fontWeight: 700 }}>{p.ip}</span>}
+                                    <span className={`dv-route-badge ${p.risk === "low" ? "hop2" : p.risk === "medium" ? "hop1" : "reject"}`}>
+                                      {riskLabel} · {p.score} {t("diag.purityScore")}
+                                    </span>
+                                    <span className="dv-route-badge direct">
+                                      {verdictLabel} ({t("diag.puritySources", { n: (p.sources || []).length, total: p.sourcesChecked || 4 })})
+                                    </span>
+                                  </div>
+                                  <span className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>
+                                    {[p.country, p.city, p.asn, p.org, p.kind].filter(Boolean).join(" · ")}
+                                  </span>
+                                </div>
+                                {(p.flags || []).length > 0 && (
+                                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                    {p.flags.map((fl) => (
+                                      <span key={fl} className="dv-rule-chip mono">{fl}</span>
+                                    ))}
+                                  </div>
+                                )}
+                                {(p.sources || []).length > 0 && (
+                                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+                                    {p.sources.map((src) => (
+                                      <div key={src.source} style={{ padding: "8px 10px", borderRadius: 10, background: "var(--m3-surface-container)", fontSize: 11.5 }}>
+                                        <div style={{ fontWeight: 700 }}>{src.source}</div>
+                                        <div className="mono" style={{ color: "var(--m3-on-surface-variant)", marginTop: 2 }}>
+                                          {[src.ip, src.asn || src.country, src.kind].filter(Boolean).join(" · ")}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           <div className="fc-list-group">
                             {(auditReport.checks || []).map((ck) => (
@@ -2729,6 +2829,37 @@ export function App() {
                             ))}
                           </div>
                         </>
+                      )}
+                    </div>
+
+                    {/* Card C: On-Demand 4 MiB Bandwidth Light Test */}
+                    <div className="fc-card" style={{ padding: "18px 20px", gap: 12 }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                        <div>
+                          <div style={{ fontSize: 15, fontWeight: 700 }}>{t("diag.speedTitle")}</div>
+                          <div style={{ fontSize: 12.5, color: "var(--m3-on-surface-variant)", marginTop: 3 }}>{t("diag.speedSub")}</div>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <button className="fc-btn tonal sm" disabled={speedTesting} onClick={() => void handleBandwidthTest("daily")}>
+                            {speedTesting ? t("diag.speedTesting") : t("diag.speedDaily")}
+                          </button>
+                          <button className="fc-btn filled sm" disabled={speedTesting} onClick={() => void handleBandwidthTest("cage")}>
+                            {speedTesting ? t("diag.speedTesting") : t("diag.speedCage")}
+                          </button>
+                        </div>
+                      </div>
+                      {speedResult && (
+                        <div className="fc-list-tile">
+                          <div>
+                            <div className="fc-tile-title">
+                              {speedResult.channel === "cage" ? t("conn.hop2") : t("conn.hop1")}
+                            </div>
+                            <div className="fc-tile-sub mono">{fmtBytes(speedResult.bytesDownloaded)} · {speedResult.durationMs} ms</div>
+                          </div>
+                          <span className="dv-route-badge hop2 mono" style={{ fontSize: 13 }}>
+                            {Number(speedResult.mbps).toFixed(2)} Mbps
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -3284,17 +3415,6 @@ export function App() {
                         <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
                       </button>
 
-                      <button className="fc-tool-card" onClick={() => setActiveSheet("checkup")}>
-                        <div className="fc-tile-left">
-                          <div className="fc-tile-icon" style={{ color: "var(--m3-ok)" }}><IconShieldCheck size={19} stroke={1.8} /></div>
-                          <div style={{ minWidth: 0 }}>
-                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolCheckup")}</div>
-                            <div className="fc-tile-sub">{t("settings.toolCheckupSub")}</div>
-                          </div>
-                        </div>
-                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
-                      </button>
-
                       <button className="fc-tool-card" onClick={() => setActiveSheet("firewall")}>
                         <div className="fc-tile-left">
                           <div className="fc-tile-icon"><IconLock size={19} stroke={1.8} /></div>
@@ -3308,7 +3428,7 @@ export function App() {
                     </div>
 
                     {overview.platform !== "android" && (
-                      <div className="fc-section-card" style={{ marginTop: 14 }}>
+                      <div className="fc-card" style={{ marginTop: 14, padding: "16px 20px", gap: 10 }}>
                         <details>
                           <summary className="fc-tile-sub" style={{ cursor: "pointer", userSelect: "none", fontWeight: 600, fontSize: 14, color: "var(--m3-on-surface)" }}>
                             {t("settings.webdavTitle")}
@@ -3316,25 +3436,25 @@ export function App() {
                           <div className="fc-tile-sub" style={{ marginTop: 6 }}>{t("settings.webdavSub")}</div>
                           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
                             <input
-                              className="hw-input"
+                              className="m3-input"
                               placeholder={`${t("settings.webdavUrl")} (https://dav.example.com/dav)`}
                               value={webdavUrlInput}
                               onChange={(e) => setWebdavUrlInput(e.target.value)}
                             />
                             <input
-                              className="hw-input"
+                              className="m3-input"
                               placeholder={t("settings.webdavPath")}
                               value={webdavPathInput}
                               onChange={(e) => setWebdavPathInput(e.target.value)}
                             />
                             <input
-                              className="hw-input"
+                              className="m3-input"
                               placeholder={t("settings.webdavUser")}
                               value={webdavUserInput}
                               onChange={(e) => setWebdavUserInput(e.target.value)}
                             />
                             <input
-                              className="hw-input"
+                              className="m3-input"
                               type="password"
                               placeholder={overview.store.webdavHasPassword ? t("settings.webdavPassSaved") : t("settings.webdavPass")}
                               value={webdavPassInput}
@@ -3343,7 +3463,7 @@ export function App() {
                           </div>
                           <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                             <button
-                              className="btn ghost sm"
+                              className="fc-btn tonal sm"
                               disabled={busy}
                               onClick={() => {
                                 if (!native) return;
@@ -3365,7 +3485,7 @@ export function App() {
                               {t("common.save")}
                             </button>
                             <button
-                              className="btn primary sm"
+                              className="fc-btn filled sm"
                               disabled={busy}
                               onClick={async () => {
                                 if (!native) return;
@@ -3383,7 +3503,7 @@ export function App() {
                               {t("settings.webdavPush")}
                             </button>
                             <button
-                              className="btn ghost sm"
+                              className="fc-btn outlined sm"
                               disabled={busy}
                               onClick={() => native && runAction(() => invoke("webdav_pull_sync"), t("settings.webdavPullOk"))}
                             >
@@ -3392,14 +3512,14 @@ export function App() {
                           </div>
                         </details>
 
-                        <div className="fc-list-tile" style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--m3-outline-variant)" }}>
+                        <div className="fc-list-tile" style={{ marginTop: 8, paddingTop: 12, borderTop: "1px solid var(--m3-outline-variant)" }}>
                           <div>
                             <div className="fc-tile-title">{t("settings.devProxyTitle")}</div>
                             <div className="fc-tile-sub">{t("settings.devProxySub", { port: overview.store.dailyPort || 7897 })}</div>
                           </div>
                           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                             <button
-                              className="btn primary sm"
+                              className="fc-btn filled sm"
                               disabled={busy}
                               onClick={async () => {
                                 if (!native) return;
@@ -3416,7 +3536,7 @@ export function App() {
                               {t("settings.devProxySync")}
                             </button>
                             <button
-                              className="btn ghost sm"
+                              className="fc-btn outlined sm"
                               disabled={busy}
                               onClick={async () => {
                                 if (!native) return;
@@ -3449,31 +3569,10 @@ export function App() {
               </>
             );
           })()}
+          </div>
         </main>
 
         {/* ==================== FLCLASH RIGHT SLIDE-OVER M3 SIDE SHEETS ==================== */}
-        {activeSheet === "theme" && (
-          <ThemeSheet
-            themeMode={themeMode}
-            seed={seed}
-            onThemeMode={changeThemeMode}
-            onSeed={changeSeed}
-            exitLabel={overview.store.activeExitName}
-            pinnedIp={pinnedDisplay}
-            exitRegion={exitFlagCode}
-            Flag={Flag}
-            onClose={() => setActiveSheet(null)}
-          />
-        )}
-        {activeSheet === "checkup" && (
-          <CheckupSheet
-            overview={overview}
-            busy={busy}
-            onLaunchCleanBrowser={() => handleLaunchApp("clean-browser", "https://ip.net.coffee/claude/")}
-            onDrillTrip={() => native && runAction(() => invoke("drill_trip"), "已触发熔断演练：连接已切断，等待自动恢复")}
-            onClose={() => setActiveSheet(null)}
-          />
-        )}
         {activeSheet === "rules" && (
           <RulesSheet
             overview={overview}

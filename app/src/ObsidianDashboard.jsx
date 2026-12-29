@@ -237,18 +237,14 @@ export function ObsidianDashboard({
             </button>
           )}
 
-          <button className="hw-ghost-pill" onClick={onRefreshSubs} disabled={busy}>
-            <IconRefresh size={13} stroke={2} className={busy ? "spin" : ""} />
-            <span>{t("dash.sync")}</span>
-          </button>
-
           <button
             className={`hw-ghost-pill ${isTripped ? "err" : ""}`}
-            onClick={isTripped ? onProbeNow : onDrillTrip}
+            onClick={onProbeNow}
             disabled={busy || !overview.core.running}
+            title={isTripped ? t("dash.recover") : t("widget.probe")}
           >
-            <IconBolt size={13} stroke={2} />
-            <span>{isTripped ? t("dash.recover") : t("dash.drillTrip")}</span>
+            <IconRefresh size={13} stroke={2} className={busy ? "spin" : ""} />
+            <span>{isTripped ? t("dash.recover") : t("widget.probe")}</span>
           </button>
         </div>
       </div>
@@ -513,12 +509,12 @@ export function ObsidianDashboard({
                 <button
                   className="hw-ai-flat-btn"
                   disabled={busy}
-                  onClick={() => onLaunchApp("clean-browser", "https://ip.net.coffee/claude/")}
+                  onClick={() => onNavigate("logs", null, "diagnostics")}
                 >
                   <span className="hw-ai-badge"><IconShieldCheck size={14} stroke={1.9} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">{t("dash.cleanCheck")}</div>
-                    <div className="hw-ai-flat-sub">ip.net.coffee</div>
+                    <div className="hw-ai-flat-sub">{t("dash.cleanCheckSub")}</div>
                   </div>
                 </button>
               </>

@@ -111,6 +111,9 @@ pub struct ActiveConnection {
 pub struct ConnectionsSnapshot {
     pub upload_total: u64,
     pub download_total: u64,
+    pub hop2_bytes: u64,
+    pub hop1_bytes: u64,
+    pub direct_bytes: u64,
     pub connections: Vec<ActiveConnection>,
     pub custom_rules: Vec<String>,
 }
@@ -133,12 +136,18 @@ pub fn parse_connections_json(raw: &str, custom_rules: Vec<String>) -> Connectio
         return ConnectionsSnapshot {
             upload_total: 0,
             download_total: 0,
+            hop2_bytes: 0,
+            hop1_bytes: 0,
+            direct_bytes: 0,
             connections: Vec::new(),
             custom_rules,
         };
     };
     let upload_total = v.get("uploadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
     let download_total = v.get("downloadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
+    let mut hop2_bytes = 0u64;
+    let mut hop1_bytes = 0u64;
+    let mut direct_bytes = 0u64;
     let mut connections = Vec::new();
     if let Some(arr) = v.get("connections").and_then(|x| x.as_array()) {
         for item in arr.iter().take(150) {
@@ -179,6 +188,15 @@ pub fn parse_connections_json(raw: &str, custom_rules: Vec<String>) -> Connectio
                 .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
                 .unwrap_or_default();
             let route_kind = classify_chains(&chains);
+            let up = item.get("upload").and_then(|x| x.as_u64()).unwrap_or(0);
+            let down = item.get("download").and_then(|x| x.as_u64()).unwrap_or(0);
+            let conn_bytes = up.saturating_add(down);
+            match route_kind.as_str() {
+                "hop2" => hop2_bytes = hop2_bytes.saturating_add(conn_bytes),
+                "hop1" => hop1_bytes = hop1_bytes.saturating_add(conn_bytes),
+                "direct" => direct_bytes = direct_bytes.saturating_add(conn_bytes),
+                _ => {}
+            }
             connections.push(ActiveConnection {
                 id: item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_owned(),
                 host,
@@ -188,8 +206,8 @@ pub fn parse_connections_json(raw: &str, custom_rules: Vec<String>) -> Connectio
                 rule,
                 chains,
                 route_kind,
-                upload: item.get("upload").and_then(|x| x.as_u64()).unwrap_or(0),
-                download: item.get("download").and_then(|x| x.as_u64()).unwrap_or(0),
+                upload: up,
+                download: down,
                 start: item.get("start").and_then(|x| x.as_str()).unwrap_or("").to_owned(),
             });
         }
@@ -199,6 +217,9 @@ pub fn parse_connections_json(raw: &str, custom_rules: Vec<String>) -> Connectio
     ConnectionsSnapshot {
         upload_total,
         download_total,
+        hop2_bytes,
+        hop1_bytes,
+        direct_bytes,
         connections,
         custom_rules,
     }
@@ -714,7 +735,375 @@ pub fn trace_domain_route(
     })
 }
 
-// ---------------- 5. Built-in AI Reachability & Leak Audit ----------------
+// ---------------- 5. Multi-Source Exit IP Purity & AI Reachability Audit ----------------
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpPuritySourceSample {
+    pub source: String,
+    pub ip: String,
+    pub country: String,
+    pub city: String,
+    pub asn: String,
+    pub org: String,
+    pub kind: String,
+    pub is_datacenter: Option<bool>,
+    pub is_proxy: Option<bool>,
+    pub is_vpn: Option<bool>,
+    pub is_tor: Option<bool>,
+    pub is_abuser: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpPurityReport {
+    pub ip: String,
+    pub country: String,
+    pub city: String,
+    pub asn: String,
+    pub org: String,
+    pub kind: String,
+    pub score: u8,
+    /// `"low"` | `"medium"` | `"high"` | `"unknown"`
+    pub risk: String,
+    /// `"multi_verified"` | `"dual_verified"` | `"single_source"` | `"conflict"` | `"unavailable"`
+    pub verdict: String,
+    pub flags: Vec<String>,
+    pub sources_checked: usize,
+    pub sources: Vec<IpPuritySourceSample>,
+    pub summary: String,
+}
+
+fn norm_asn(raw: Option<&str>) -> String {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let digits = s
+        .strip_prefix("AS")
+        .or_else(|| s.strip_prefix("as"))
+        .unwrap_or(s)
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+        format!("AS{digits}")
+    } else {
+        String::new()
+    }
+}
+
+fn kind_from_org_type(raw: Option<&str>, is_dc: Option<bool>, is_mobile: Option<bool>) -> String {
+    if is_dc == Some(true) {
+        return "hosting".into();
+    }
+    if is_mobile == Some(true) {
+        return "mobile".into();
+    }
+    match raw.map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("isp") => "isp".into(),
+        Some("hosting") => "hosting".into(),
+        Some("business") => "business".into(),
+        Some("education") => "education".into(),
+        Some("government") => "government".into(),
+        _ => "unknown".into(),
+    }
+}
+
+pub fn parse_ipapi_is(raw: &str) -> Option<IpPuritySourceSample> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if v.get("error").is_some() {
+        return None;
+    }
+    let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("").trim().to_owned();
+    let country = v
+        .pointer("/location/country_code")
+        .or_else(|| v.get("country_code"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    if ip.is_empty() || country.is_empty() {
+        return None;
+    }
+    let city = v
+        .pointer("/location/city")
+        .or_else(|| v.get("city"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let asn_num = v
+        .pointer("/asn/asn")
+        .and_then(|x| x.as_u64().map(|n| n.to_string()).or_else(|| x.as_str().map(str::to_owned)));
+    let asn = norm_asn(asn_num.as_deref());
+    let org = v
+        .pointer("/asn/org")
+        .or_else(|| v.pointer("/company/name"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let is_datacenter = v.get("is_datacenter").and_then(|x| x.as_bool());
+    let is_mobile = v.get("is_mobile").and_then(|x| x.as_bool());
+    let is_proxy = v.get("is_proxy").and_then(|x| x.as_bool());
+    let is_vpn = v.get("is_vpn").and_then(|x| x.as_bool().or_else(|| x.is_object().then_some(true)));
+    let is_tor = v.get("is_tor").and_then(|x| x.as_bool());
+    let is_abuser = v.get("is_abuser").and_then(|x| x.as_bool());
+    let org_type = v.pointer("/company/type").or_else(|| v.pointer("/asn/type")).and_then(|x| x.as_str());
+    Some(IpPuritySourceSample {
+        source: "ipapi.is".into(),
+        ip,
+        country,
+        city,
+        asn,
+        org,
+        kind: kind_from_org_type(org_type, is_datacenter, is_mobile),
+        is_datacenter,
+        is_proxy,
+        is_vpn,
+        is_tor,
+        is_abuser,
+    })
+}
+
+pub fn parse_ipquery(raw: &str) -> Option<IpPuritySourceSample> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("").trim().to_owned();
+    let country = v
+        .pointer("/location/country_code")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    if ip.is_empty() || country.is_empty() {
+        return None;
+    }
+    let city = v.pointer("/location/city").and_then(|x| x.as_str()).unwrap_or("").trim().to_owned();
+    let asn_raw = v.pointer("/isp/asn").and_then(|x| x.as_u64().map(|n| n.to_string()).or_else(|| x.as_str().map(str::to_owned)));
+    let asn = norm_asn(asn_raw.as_deref());
+    let org = v
+        .pointer("/isp/org")
+        .or_else(|| v.pointer("/isp/isp"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let is_datacenter = v.pointer("/risk/is_datacenter").and_then(|x| x.as_bool());
+    let is_mobile = v.pointer("/risk/is_mobile").and_then(|x| x.as_bool());
+    let is_proxy = v.pointer("/risk/is_proxy").and_then(|x| x.as_bool());
+    let is_vpn = v.pointer("/risk/is_vpn").and_then(|x| x.as_bool());
+    let is_tor = v.pointer("/risk/is_tor").and_then(|x| x.as_bool());
+    let org_type = v.pointer("/isp/type").and_then(|x| x.as_str());
+    Some(IpPuritySourceSample {
+        source: "ipquery.io".into(),
+        ip,
+        country,
+        city,
+        asn,
+        org,
+        kind: kind_from_org_type(org_type, is_datacenter, is_mobile),
+        is_datacenter,
+        is_proxy,
+        is_vpn,
+        is_tor,
+        is_abuser: None,
+    })
+}
+
+pub fn parse_ipwho(raw: &str) -> Option<IpPuritySourceSample> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if v.get("success").and_then(|x| x.as_bool()) == Some(false) {
+        return None;
+    }
+    let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("").trim().to_owned();
+    let country = v.get("country_code").and_then(|x| x.as_str()).unwrap_or("").to_ascii_uppercase();
+    if ip.is_empty() || country.is_empty() {
+        return None;
+    }
+    let city = v.get("city").and_then(|x| x.as_str()).unwrap_or("").trim().to_owned();
+    let asn_raw = v.pointer("/connection/asn").and_then(|x| x.as_u64().map(|n| n.to_string()).or_else(|| x.as_str().map(str::to_owned)));
+    let asn = norm_asn(asn_raw.as_deref());
+    let org = v
+        .pointer("/connection/isp")
+        .or_else(|| v.pointer("/connection/org"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let is_datacenter = v.pointer("/security/hosting").or_else(|| v.get("hosting")).and_then(|x| x.as_bool());
+    let is_mobile = v.pointer("/security/mobile").or_else(|| v.get("mobile")).and_then(|x| x.as_bool());
+    let is_proxy = v.pointer("/security/proxy").and_then(|x| x.as_bool());
+    let is_vpn = v.pointer("/security/vpn").and_then(|x| x.as_bool());
+    let is_tor = v.pointer("/security/tor").and_then(|x| x.as_bool());
+    let org_type = v.pointer("/connection/type").and_then(|x| x.as_str());
+    Some(IpPuritySourceSample {
+        source: "ipwho.is".into(),
+        ip,
+        country,
+        city,
+        asn,
+        org,
+        kind: kind_from_org_type(org_type, is_datacenter, is_mobile),
+        is_datacenter,
+        is_proxy,
+        is_vpn,
+        is_tor,
+        is_abuser: None,
+    })
+}
+
+pub fn parse_ipinfo(raw: &str) -> Option<IpPuritySourceSample> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("").trim().to_owned();
+    let country = v.get("country").and_then(|x| x.as_str()).unwrap_or("").to_ascii_uppercase();
+    if ip.is_empty() || country.is_empty() {
+        return None;
+    }
+    let city = v.get("city").and_then(|x| x.as_str()).unwrap_or("").trim().to_owned();
+    let org_full = v.get("org").and_then(|x| x.as_str()).unwrap_or("").trim();
+    let (asn, org) = if let Some((head, tail)) = org_full.split_once(' ') {
+        (norm_asn(Some(head)), tail.trim().to_owned())
+    } else {
+        (norm_asn(Some(org_full)), org_full.to_owned())
+    };
+    Some(IpPuritySourceSample {
+        source: "ipinfo.io".into(),
+        ip,
+        country,
+        city,
+        asn,
+        org,
+        kind: "unknown".into(),
+        is_datacenter: None,
+        is_proxy: None,
+        is_vpn: None,
+        is_tor: None,
+        is_abuser: None,
+    })
+}
+
+pub fn aggregate_ip_purity(samples: Vec<IpPuritySourceSample>, sources_checked: usize) -> IpPurityReport {
+    let Some(first) = samples.first().cloned() else {
+        return IpPurityReport {
+            ip: String::new(),
+            country: String::new(),
+            city: String::new(),
+            asn: String::new(),
+            org: String::new(),
+            kind: "unknown".into(),
+            score: 0,
+            risk: "unknown".into(),
+            verdict: "unavailable".into(),
+            flags: Vec::new(),
+            sources_checked,
+            sources: Vec::new(),
+            summary: "所有 IP 纯净度数据源暂时不可达".into(),
+        };
+    };
+
+    let ip = first.ip.clone();
+    let country = first.country.clone();
+    let city = samples.iter().find(|s| !s.city.is_empty()).map(|s| s.city.clone()).unwrap_or_default();
+    let asn = samples.iter().find(|s| !s.asn.is_empty()).map(|s| s.asn.clone()).unwrap_or_default();
+    let org = samples.iter().find(|s| !s.org.is_empty()).map(|s| s.org.clone()).unwrap_or_default();
+
+    let ip_conflict = samples.iter().any(|s| s.ip != ip);
+    let asn_conflict = !asn.is_empty() && samples.iter().any(|s| !s.asn.is_empty() && s.asn != asn);
+    let country_conflict = samples.iter().any(|s| s.country != country);
+    let has_conflict = ip_conflict || asn_conflict || country_conflict;
+
+    let any_dc = samples.iter().any(|s| s.is_datacenter == Some(true));
+    let any_proxy = samples.iter().any(|s| s.is_proxy == Some(true));
+    let any_vpn = samples.iter().any(|s| s.is_vpn == Some(true));
+    let any_tor = samples.iter().any(|s| s.is_tor == Some(true));
+    let any_abuser = samples.iter().any(|s| s.is_abuser == Some(true));
+    let any_mobile = samples.iter().any(|s| s.kind == "mobile");
+    let any_isp = samples.iter().any(|s| s.kind == "isp");
+
+    let kind = if any_dc {
+        "hosting"
+    } else if any_mobile {
+        "mobile"
+    } else if any_isp {
+        "isp"
+    } else {
+        samples.iter().find(|s| s.kind != "unknown").map(|s| s.kind.as_str()).unwrap_or("unknown")
+    }
+    .to_owned();
+
+    let mut flags = Vec::new();
+    if any_dc { flags.push("datacenter".into()); }
+    if any_proxy { flags.push("proxy".into()); }
+    if any_vpn { flags.push("vpn".into()); }
+    if any_tor { flags.push("tor".into()); }
+    if any_abuser { flags.push("abuser".into()); }
+    if has_conflict { flags.push("conflict".into()); }
+
+    let mut score: i32 = match kind.as_str() {
+        "mobile" => 96,
+        "isp" => 90,
+        "hosting" => 70,
+        _ => 78,
+    };
+    if any_tor { score -= 55; }
+    if any_abuser { score -= 35; }
+    match (any_proxy, any_vpn) {
+        (true, true) => score -= 28,
+        (true, false) | (false, true) => score -= 14,
+        (false, false) => {}
+    }
+    if has_conflict { score -= 12; }
+    let score = score.clamp(0, 100) as u8;
+
+    let risk = if any_tor || any_abuser || score < 45 {
+        "high"
+    } else if score < 75 || any_dc || any_proxy || any_vpn {
+        "medium"
+    } else {
+        "low"
+    }
+    .to_owned();
+
+    let verdict = if has_conflict {
+        "conflict"
+    } else if samples.len() >= 3 {
+        "multi_verified"
+    } else if samples.len() == 2 {
+        "dual_verified"
+    } else {
+        "single_source"
+    }
+    .to_owned();
+
+    let summary = format!(
+        "{}/{} 源返回 · {} · {} {} · 风险 {}",
+        samples.len(),
+        sources_checked,
+        match verdict.as_str() {
+            "multi_verified" => "多源一致",
+            "dual_verified" => "双源一致",
+            "conflict" => "存在分歧",
+            _ => "单源结果",
+        },
+        if asn.is_empty() { "-" } else { &asn },
+        kind,
+        risk
+    );
+
+    IpPurityReport {
+        ip,
+        country,
+        city,
+        asn,
+        org,
+        kind,
+        score,
+        risk,
+        verdict,
+        flags,
+        sources_checked,
+        sources: samples,
+        summary,
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -723,6 +1112,8 @@ pub struct AiTargetCheck {
     pub name: String,
     pub host: String,
     pub ok: bool,
+    /// `"ok"` | `"restricted"` | `"err"`
+    pub status: String,
     pub http_status: Option<u16>,
     pub latency_ms: Option<u64>,
     pub detail: String,
@@ -748,6 +1139,7 @@ pub struct AuditReport {
     pub verdict: String,
     pub targets: Vec<AiTargetCheck>,
     pub checks: Vec<AuditCheckItem>,
+    pub ip_purity: Option<IpPurityReport>,
     pub tun: TunCheckResult,
 }
 
@@ -765,16 +1157,27 @@ pub fn run_ai_leak_audit(
     let cage_port = if core_running && gate_open { Some(cfg.cage_port) } else { proxy_port };
     let pinned = cfg.effective_pinned_ip();
 
-    // Run target reachability & IP checks concurrently via scoped threads
+    // 6 mainstream AI platforms through AI Cage + GitHub (daily) + China direct
     let targets_spec: Vec<(&str, &str, &str, &str, Option<u16>)> = vec![
         ("claude", "Claude", "claude.ai", "https://claude.ai/", cage_port),
         ("chatgpt", "ChatGPT", "chatgpt.com", "https://chatgpt.com/", cage_port),
         ("gemini", "Gemini", "gemini.google.com", "https://gemini.google.com/", cage_port),
+        ("grok", "Grok", "grok.com", "https://grok.com/", cage_port),
+        ("perplexity", "Perplexity", "www.perplexity.ai", "https://www.perplexity.ai/", cage_port),
+        ("deepseek", "DeepSeek", "chat.deepseek.com", "https://chat.deepseek.com/", cage_port),
         ("github", "GitHub", "github.com", "https://github.com/", proxy_port),
         ("cn_direct", "国内直连", "connect.rom.miui.com", "http://connect.rom.miui.com/generate_204", None),
     ];
 
+    let purity_specs: Vec<(&str, fn(&str) -> Option<IpPuritySourceSample>)> = vec![
+        ("https://api.ipapi.is/", parse_ipapi_is),
+        ("https://api.ipquery.io/?format=json", parse_ipquery),
+        ("https://ipwho.is/?lang=zh-CN", parse_ipwho),
+        ("https://ipinfo.io/json", parse_ipinfo),
+    ];
+
     let mut targets = Vec::new();
+    let mut purity_samples = Vec::new();
     let mut live_cage_ip: Option<(String, u64)> = None;
     let mut live_daily_ip: Option<(String, u64)> = None;
 
@@ -783,24 +1186,45 @@ pub fn run_ai_leak_audit(
             .into_iter()
             .map(|(id, name, host, url, port)| {
                 s.spawn(move || match probe_http_url(url, port, 7) {
-                    Ok((code, ms, _)) => AiTargetCheck {
-                        id: id.into(),
-                        name: name.into(),
-                        host: host.into(),
-                        ok: code > 0 && code < 500,
-                        http_status: Some(code),
-                        latency_ms: Some(ms),
-                        detail: format!("HTTP {code} · {ms} ms"),
-                    },
+                    Ok((code, ms, _)) => {
+                        let status = if (200..400).contains(&code) {
+                            "ok"
+                        } else if code == 403 || code == 451 {
+                            "restricted"
+                        } else {
+                            "err"
+                        };
+                        AiTargetCheck {
+                            id: id.into(),
+                            name: name.into(),
+                            host: host.into(),
+                            ok: status == "ok",
+                            status: status.into(),
+                            http_status: Some(code),
+                            latency_ms: Some(ms),
+                            detail: format!("HTTP {code} · {ms} ms"),
+                        }
+                    }
                     Err(e) => AiTargetCheck {
                         id: id.into(),
                         name: name.into(),
                         host: host.into(),
                         ok: false,
+                        status: "err".into(),
                         http_status: None,
                         latency_ms: None,
                         detail: e,
                     },
+                })
+            })
+            .collect();
+
+        let purity_handles: Vec<_> = purity_specs
+            .iter()
+            .map(|&(url, parser)| {
+                s.spawn(move || {
+                    let (_, _, body) = probe_http_url(url, cage_port, 6).ok()?;
+                    parser(&body)
                 })
             })
             .collect();
@@ -825,9 +1249,16 @@ pub fn run_ai_leak_audit(
                 targets.push(t);
             }
         }
+        for h in purity_handles {
+            if let Ok(Some(sample)) = h.join() {
+                purity_samples.push(sample);
+            }
+        }
         live_cage_ip = cage_ip_handle.join().ok().flatten();
         live_daily_ip = daily_ip_handle.join().ok().flatten();
     });
+
+    let ip_purity = Some(aggregate_ip_purity(purity_samples, purity_specs.len()));
 
     let mut checks = Vec::new();
     let mut score: i32 = 100;
@@ -952,7 +1383,125 @@ pub fn run_ai_leak_audit(
         verdict: verdict.into(),
         targets,
         checks,
+        ip_purity,
         tun,
+    }
+}
+
+// ---------------- 6. On-Demand 4 MiB Bandwidth Light Test ----------------
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BandwidthTestResult {
+    pub channel: String,
+    pub bytes_downloaded: u64,
+    pub duration_ms: u64,
+    pub mbps: f64,
+    pub target_url: String,
+    pub detail: String,
+}
+
+pub fn run_bandwidth_test(
+    cfg: &HopWayConfig,
+    core_running: bool,
+    gate_open: bool,
+    channel: &str,
+) -> Result<BandwidthTestResult, String> {
+    if !core_running {
+        return Err("内核未运行，请先启动双跳护航".into());
+    }
+    let ch = if channel == "cage" { "cage" } else { "daily" };
+    if ch == "cage" && !gate_open {
+        return Err("AI 门卫当前未锁定放行，无法执行静态出口带宽测速".into());
+    }
+    let port = if ch == "cage" { cfg.cage_port } else { cfg.daily_port };
+    let target_url = "https://speed.cloudflare.com/__down?bytes=4194304";
+    let t0 = Instant::now();
+
+    #[cfg(target_os = "android")]
+    {
+        let (_, _, body) = crate::android_bridge::http_get(
+            target_url,
+            Some(port),
+            Some("DuoVect-SpeedTest"),
+            8000,
+            20000,
+            5 * 1024 * 1024,
+        )?;
+        let bytes = body.len() as u64;
+        let ms = t0.elapsed().as_millis().max(1) as u64;
+        let mbps = ((bytes as f64) * 8.0) / ((ms as f64) / 1000.0) / 1_000_000.0;
+        let mbps = (mbps * 100.0).round() / 100.0;
+        Ok(BandwidthTestResult {
+            channel: ch.into(),
+            bytes_downloaded: bytes,
+            duration_ms: ms,
+            mbps,
+            target_url: target_url.into(),
+            detail: format!("{mbps:.2} Mbps · {ms} ms"),
+        })
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        #[cfg(windows)]
+        let curl = {
+            let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+            std::path::PathBuf::from(root).join("System32\\curl.exe")
+        };
+        #[cfg(not(windows))]
+        let curl = std::path::PathBuf::from("/usr/bin/curl");
+
+        let sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let mut cmd = Command::new(&curl);
+        cmd.args([
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-time",
+            "20",
+            "--proxy",
+            &format!("http://127.0.0.1:{port}"),
+            "-H",
+            "User-Agent: DuoVect-SpeedTest",
+            "-o",
+            sink,
+            "-w",
+            "%{size_download} %{time_total}",
+            target_url,
+        ]);
+        hide_cmd(&mut cmd);
+        let out = cmd.output().map_err(|e| format!("无法调用 curl：{e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if err.is_empty() {
+                "带宽测速失败".into()
+            } else {
+                format!("带宽测速失败：{err}")
+            });
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut parts = text.split_whitespace();
+        let bytes = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let secs_f = parts.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+        let ms = if secs_f > 0.0 {
+            (secs_f * 1000.0).round().max(1.0) as u64
+        } else {
+            t0.elapsed().as_millis().max(1) as u64
+        };
+        if bytes == 0 {
+            return Err("测速返回 0 字节，请检查节点连通性".into());
+        }
+        let mbps = ((bytes as f64) * 8.0) / ((ms as f64) / 1000.0) / 1_000_000.0;
+        let mbps = (mbps * 100.0).round() / 100.0;
+        Ok(BandwidthTestResult {
+            channel: ch.into(),
+            bytes_downloaded: bytes,
+            duration_ms: ms,
+            mbps,
+            target_url: target_url.into(),
+            detail: format!("{mbps:.2} Mbps · {ms} ms"),
+        })
     }
 }
 
@@ -1008,5 +1557,48 @@ mod tests {
         let list = rec.list();
         assert_eq!(list.len(), MAX_FAILOVER_EVENTS);
         assert_eq!(list[0].summary, "ev 89");
+    }
+
+    #[test]
+    fn parses_ip_purity_sources_and_aggregates_multi_verified_isp() {
+        let s1 = parse_ipapi_is(r#"{"ip":"203.0.113.10","location":{"country_code":"JP","city":"Tokyo"},"asn":{"asn":2914,"org":"NTT"},"company":{"type":"isp"},"is_datacenter":false,"is_proxy":false,"is_vpn":false,"is_tor":false,"is_abuser":false}"#).unwrap();
+        let s2 = parse_ipquery(r#"{"ip":"203.0.113.10","location":{"country_code":"JP","city":"Tokyo"},"isp":{"asn":"AS2914","org":"NTT","type":"isp"},"risk":{"is_datacenter":false,"is_proxy":false,"is_vpn":false,"is_tor":false,"is_mobile":false}}"#).unwrap();
+        let s3 = parse_ipwho(r#"{"success":true,"ip":"203.0.113.10","country_code":"JP","city":"Tokyo","connection":{"asn":2914,"isp":"NTT","type":"isp"},"security":{"hosting":false,"proxy":false,"vpn":false,"tor":false}}"#).unwrap();
+        let s4 = parse_ipinfo(r#"{"ip":"203.0.113.10","country":"JP","city":"Tokyo","org":"AS2914 NTT America, Inc."}"#).unwrap();
+        assert_eq!(s4.asn, "AS2914");
+        let rep = aggregate_ip_purity(vec![s1, s2, s3, s4], 4);
+        assert_eq!(rep.verdict, "multi_verified");
+        assert_eq!(rep.risk, "low");
+        assert_eq!(rep.score, 90);
+        assert!(rep.flags.is_empty());
+    }
+
+    #[test]
+    fn aggregates_ip_purity_flags_conflict_and_abuser() {
+        let a = parse_ipapi_is(r#"{"ip":"198.51.100.1","location":{"country_code":"US","city":"LA"},"asn":{"asn":16509,"org":"AWS"},"is_datacenter":true,"is_proxy":true,"is_vpn":false,"is_tor":false,"is_abuser":true}"#).unwrap();
+        let b = parse_ipinfo(r#"{"ip":"198.51.100.2","country":"JP","city":"Tokyo","org":"AS2914 NTT"}"#).unwrap();
+        let rep = aggregate_ip_purity(vec![a, b], 4);
+        assert_eq!(rep.verdict, "conflict");
+        assert_eq!(rep.risk, "high");
+        assert!(rep.score < 45);
+        assert!(rep.flags.contains(&"abuser".to_string()));
+        assert!(rep.flags.contains(&"conflict".to_string()));
+    }
+
+    #[test]
+    fn parse_connections_json_sums_channel_bytes() {
+        let raw = serde_json::json!({
+            "uploadTotal": 100,
+            "downloadTotal": 900,
+            "connections": [
+                { "id": "1", "metadata": { "host": "claude.ai" }, "chains": ["HopWay-Static"], "upload": 10, "download": 490 },
+                { "id": "2", "metadata": { "host": "github.com" }, "chains": ["HopWay-Relay"], "upload": 20, "download": 180 },
+                { "id": "3", "metadata": { "host": "baidu.com" }, "chains": ["DIRECT"], "upload": 5, "download": 95 }
+            ]
+        }).to_string();
+        let snap = parse_connections_json(&raw, Vec::new());
+        assert_eq!(snap.hop2_bytes, 500);
+        assert_eq!(snap.hop1_bytes, 200);
+        assert_eq!(snap.direct_bytes, 100);
     }
 }
