@@ -3787,8 +3787,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .dv-capsule-side {
   position: relative;
   width: 48px;
-  height: 148px;
-  margin: auto;
+  height: 150px;
   border-radius: 24px;
   display: flex;
   flex-direction: column;
@@ -3798,59 +3797,226 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   overflow: hidden;
   cursor: grab;
   user-select: none;
-  background: linear-gradient(180deg, #161e29 0%, #0d121a 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  animation: dvCapsuleIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: linear-gradient(180deg, #131a24 0%, #0b0f14 100%);
 }
 
 .obs-stage[data-theme="light"] .dv-capsule-side,
 .obs-stage[data-theme="light"] .dv-capsule-bar {
   background: linear-gradient(180deg, #ffffff 0%, #f1f5fb 100%);
-  border: 1px solid rgba(15, 23, 42, 0.11);
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
-.dv-capsule-side::before {
-  content: "";
+@property --dv-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes dvSpinBorder {
+  to {
+    --dv-angle: 360deg;
+  }
+}
+
+.dv-shimmer-ring {
+  position: relative;
+  padding: 1px;
+  margin: auto;
+  border-radius: 999px;
+  background: conic-gradient(
+    from var(--dv-angle),
+    rgba(255, 255, 255, 0.08) 0deg,
+    rgba(255, 255, 255, 0.08) 235deg,
+    rgba(46, 229, 157, 0.78) 305deg,
+    rgba(255, 255, 255, 0.92) 330deg,
+    rgba(255, 255, 255, 0.08) 360deg
+  );
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.34);
+  animation: dvSpinBorder 3.8s linear infinite, dvCapsuleIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.obs-stage[data-theme="light"] .dv-shimmer-ring {
+  background: conic-gradient(
+    from var(--dv-angle),
+    rgba(15, 23, 42, 0.09) 0deg,
+    rgba(15, 23, 42, 0.09) 245deg,
+    rgba(16, 185, 129, 0.85) 315deg,
+    rgba(15, 23, 42, 0.14) 360deg
+  );
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.14);
+}
+
+.dv-shimmer-ring.tripped {
+  background: conic-gradient(
+    from var(--dv-angle),
+    rgba(244, 63, 94, 0.18) 0deg,
+    rgba(244, 63, 94, 0.18) 215deg,
+    rgba(244, 63, 94, 0.95) 315deg,
+    rgba(255, 200, 210, 0.95) 340deg,
+    rgba(244, 63, 94, 0.18) 360deg
+  );
+  animation-duration: 1.5s, 220ms;
+}
+
+.dv-shimmer-ring.warn {
+  background: conic-gradient(
+    from var(--dv-angle),
+    rgba(245, 158, 11, 0.16) 0deg,
+    rgba(245, 158, 11, 0.16) 225deg,
+    rgba(245, 158, 11, 0.92) 315deg,
+    rgba(255, 240, 200, 0.92) 340deg,
+    rgba(245, 158, 11, 0.16) 360deg
+  );
+  animation-duration: 2.2s, 220ms;
+}
+
+.dv-shimmer-ring.off {
+  background: rgba(148, 163, 184, 0.25);
+  animation: dvCapsuleIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dv-shimmer-ring:hover {
+  transform: scale(1.03);
+}
+
+.dv-fx-canvas {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.14), transparent);
-  transform: translateY(-120%);
+  width: 100%;
+  height: 100%;
   pointer-events: none;
+  z-index: 1;
 }
 
-.dv-capsule-side:hover::before {
-  animation: dvSheenSweep 750ms ease;
-}
-
-.dv-capsule-side.tripped,
-.dv-capsule-bar.tripped,
-.dv-capsule-side.err,
-.dv-capsule-bar.err {
-  border-color: rgba(244, 63, 94, 0.52);
-  box-shadow: 0 4px 10px rgba(244, 63, 94, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+.dv-fg {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .dv-capsule-bar {
   position: relative;
-  width: 188px;
+  width: 204px;
   height: 36px;
-  margin: auto;
   border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 12px;
+  padding: 0 13px;
   overflow: hidden;
   cursor: grab;
   user-select: none;
-  background: linear-gradient(180deg, #161e29 0%, #0d121a 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  animation: dvCapsuleIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: linear-gradient(180deg, #131a24 0%, #0b0f14 100%);
 }
+
+.dv-ab-route-v {
+  flex-direction: column;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.dv-ab-route-h {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.dv-hop-txt {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #eef3f8;
+  line-height: 1;
+}
+
+.dv-hop-txt.muted {
+  color: #8b9bb0;
+}
+
+.obs-stage[data-theme="light"] .dv-hop-txt {
+  color: #0f172a;
+}
+
+.obs-stage[data-theme="light"] .dv-hop-txt.muted {
+  color: #64748b;
+}
+
+.dv-hop-txt.err {
+  color: #fb7185 !important;
+}
+
+.dv-hop-sep {
+  font-size: 9px;
+  color: #64748b;
+  opacity: 0.6;
+}
+
+@keyframes dvEqPulse {
+  0%, 100% {
+    height: 3px;
+    opacity: 0.55;
+  }
+  50% {
+    height: var(--dv-eq-max, 9px);
+    opacity: 1;
+  }
+}
+
+.dv-eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+
+.dv-eq span {
+  width: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: #2ee59d;
+}
+
+.obs-stage[data-theme="light"] .dv-eq span {
+  background: #059669;
+}
+
+.dv-eq.eq-err span {
+  background: #fb7185;
+}
+
+.dv-eq.eq-off span {
+  background: #64748b;
+  height: 2px;
+  animation: none !important;
+}
+
+.dv-eq.eq-low span {
+  --dv-eq-max: 7px;
+  animation: dvEqPulse 1.4s ease-in-out infinite;
+}
+
+.dv-eq.eq-mid span {
+  --dv-eq-max: 10px;
+  animation: dvEqPulse 0.9s ease-in-out infinite;
+}
+
+.dv-eq.eq-high span {
+  --dv-eq-max: 12px;
+  animation: dvEqPulse 0.58s ease-in-out infinite;
+}
+
+.dv-eq.eq-err span {
+  --dv-eq-max: 6px;
+  animation: dvEqPulse 0.45s ease-in-out infinite;
+}
+
+.dv-eq span:nth-child(2) { animation-delay: 0.14s; }
+.dv-eq span:nth-child(3) { animation-delay: 0.28s; }
+.dv-eq span:nth-child(4) { animation-delay: 0.08s; }
 
 .dv-orb-btn {
   width: 24px;
@@ -4120,6 +4286,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @media (prefers-reduced-motion: reduce) {
   .dv-peek-bar,
   .dv-orb,
+  .dv-shimmer-ring,
+  .dv-eq span,
   .dv-capsule-side,
   .dv-capsule-bar,
   .dv-energy-drop,

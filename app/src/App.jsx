@@ -258,6 +258,84 @@ const RAIL_ITEMS = [
   { id: "settings", label: "设置", icon: IconSettings },
 ];
 
+function WidgetParticleCanvas({ orientation, state, speedBps, theme }) {
+  const canvasRef = useRef(null);
+  const propsRef = useRef({ orientation, state, speedBps, theme });
+  propsRef.current = { orientation, state, speedBps, theme };
+
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+    const isV = orientation === "v";
+    const w = isV ? 48 : 204;
+    const h = isV ? 150 : 36;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = w * dpr;
+    cv.height = h * dpr;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+
+    const particles = Array.from({ length: 16 }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 0.7 + Math.random() * 1.1,
+      speed: 0.4 + Math.random() * 0.75,
+      phase: Math.random() * Math.PI * 2,
+    }));
+
+    let rafId = 0;
+    let t = 0;
+    const tick = () => {
+      t += 0.016;
+      const cur = propsRef.current;
+      ctx.clearRect(0, 0, w, h);
+      if (cur.state !== "off") {
+        const bps = cur.speedBps || 0;
+        const mult = cur.state === "tripped" ? 1.8 : bps >= 1024 * 1024 ? 2.8 : bps >= 100 * 1024 ? 1.6 : 0.85;
+        const rgb = cur.state === "tripped"
+          ? "244, 63, 94"
+          : cur.state === "warn"
+            ? "245, 158, 11"
+            : cur.theme === "light"
+              ? "16, 185, 129"
+              : "46, 229, 157";
+
+        for (const p of particles) {
+          if (isV) {
+            p.y += p.speed * 0.36 * mult;
+            p.x += Math.sin(t * 1.3 + p.phase) * 0.14;
+            if (p.y > h - 10) {
+              p.y = 14;
+              p.x = 10 + Math.random() * (w - 20);
+            }
+          } else {
+            p.x += p.speed * 0.56 * mult;
+            p.y += Math.sin(t * 1.5 + p.phase) * 0.12;
+            if (p.x > w - 12) {
+              p.x = 20;
+              p.y = 7 + Math.random() * (h - 14);
+            }
+          }
+          const alpha = (0.28 + 0.52 * (Math.sin(t * 2.2 + p.phase) ** 2)) * (bps >= 1024 * 1024 ? 1 : 0.78);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+          ctx.fill();
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [orientation]);
+
+  return <canvas ref={canvasRef} className="dv-fx-canvas" />;
+}
+
 export function App() {
   const [overview, setOverview] = useState(DEMO_OVERVIEW);
   const [firewallRules, setFirewallRules] = useState([]);
@@ -1153,6 +1231,22 @@ export function App() {
     const h1Code = (activeRelayNode?.region || "H1").toUpperCase().slice(0, 2);
     const h2Code = (exitFlagCode || "H2").toUpperCase().slice(0, 2);
     const totalBps = (traffic.downloadBps || 0) + (traffic.uploadBps || 0);
+    const fxState = !overview.core.running
+      ? "off"
+      : isTripped
+        ? "tripped"
+        : isOpen
+          ? "open"
+          : "warn";
+    const eqCls = fxState === "off"
+      ? "eq-off"
+      : fxState === "tripped"
+        ? "eq-err"
+        : totalBps >= 1024 * 1024
+          ? "eq-high"
+          : totalBps >= 100 * 1024
+            ? "eq-mid"
+            : "eq-low";
     const flowDur = !overview.core.running
       ? "0s"
       : totalBps >= 1024 * 1024
@@ -1190,67 +1284,69 @@ export function App() {
           </div>
         ) : isSideDock ? (
           <div
-            className={`dv-capsule-side ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}
+            className={`dv-shimmer-ring ${fxState}`}
             onMouseDown={handleWidgetMouseDown}
             title={ipHoverTitle}
           >
-            <button
-              className="dv-orb-btn"
-              onClick={guardClick(() => native && invoke("show_main"))}
-              title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
-            >
-              <span className={`dv-orb ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
-            </button>
+            <div className={`dv-capsule-side ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
+              <WidgetParticleCanvas orientation="v" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
+              <button
+                className="dv-fg dv-orb-btn"
+                onClick={guardClick(() => native && invoke("show_main"))}
+                title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
+              >
+                <span className={`dv-orb ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
+              </button>
 
-            <div className="dv-capsule-route" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-              <span className={`dv-hop-pill h1 ${isTripped ? "err" : ""}`} title={`H1: ${activeRelayNode?.name || "-"}`}>
-                {h1Code}
-              </span>
-              <span className={`dv-energy-beam ${gateVis.cls} ${overview.core.running && isOpen ? "flowing" : ""}`}>
-                {isTripped ? (
-                  <span className="dv-beam-cut" />
-                ) : (
-                  overview.core.running && isOpen && <span className="dv-energy-drop" />
-                )}
-              </span>
-              <span className={`dv-hop-pill h2 ${isTripped ? "err" : ""}`} title={isTripped ? "BLOCKED" : `H2: ${pinnedDisplay}`}>
-                {h2Code}
-              </span>
-            </div>
+              <div className="dv-fg dv-ab-route-v" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+                <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`} title={`H1: ${activeRelayNode?.name || "-"}`}>
+                  {h1Code}
+                </span>
+                <div className={`dv-eq ${eqCls}`}>
+                  <span /><span /><span /><span />
+                </div>
+                <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`} title={isTripped ? "BLOCKED" : `H2: ${pinnedDisplay}`}>
+                  {isTripped ? "CUT" : h2Code}
+                </span>
+              </div>
 
-            <div className={`dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-              {capsuleReadout}
+              <div className={`dv-fg dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+                {capsuleReadout}
+              </div>
             </div>
           </div>
         ) : !widgetExpanded ? (
           <div
-            className={`dv-capsule-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}
+            className={`dv-shimmer-ring ${fxState}`}
             onMouseDown={handleWidgetMouseDown}
             title={ipHoverTitle}
           >
-            <button
-              className="dv-orb-btn sm"
-              onClick={guardClick(() => native && invoke("show_main"))}
-              title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
-            >
-              <span className={`dv-orb sm ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
-            </button>
+            <div className={`dv-capsule-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
+              <WidgetParticleCanvas orientation="h" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
+              <div className="dv-fg" style={{ gap: 7 }}>
+                <button
+                  className="dv-orb-btn sm"
+                  onClick={guardClick(() => native && invoke("show_main"))}
+                  title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
+                >
+                  <span className={`dv-orb sm ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
+                </button>
+                <div className="dv-ab-route-h" onClick={guardClick(handleToggleWidgetExpanded)}>
+                  <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`}>{h1Code}</span>
+                  <span className="dv-hop-sep">·</span>
+                  <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`}>{isTripped ? "CUT" : h2Code}</span>
+                </div>
+              </div>
 
-            <div className="dv-bar-route" onClick={guardClick(handleToggleWidgetExpanded)}>
-              <span className={`dv-hop-pill sm h1 ${isTripped ? "err" : ""}`}>{h1Code}</span>
-              <span className={`dv-energy-beam-h ${gateVis.cls} ${overview.core.running && isOpen ? "flowing" : ""}`}>
-                {isTripped ? (
-                  <span className="dv-beam-cut-h" />
-                ) : (
-                  overview.core.running && isOpen && <span className="dv-energy-drop-h" />
-                )}
-              </span>
-              <span className={`dv-hop-pill sm h2 ${isTripped ? "err" : ""}`}>{h2Code}</span>
+              <div className="dv-fg" style={{ gap: 8 }} onClick={guardClick(handleToggleWidgetExpanded)}>
+                <div className={`dv-eq ${eqCls}`}>
+                  <span /><span /><span /><span />
+                </div>
+                <span className={`dv-capsule-stat mono ${gateVis.cls}`}>
+                  {capsuleReadout}
+                </span>
+              </div>
             </div>
-
-            <span className={`dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)}>
-              {capsuleReadout}
-            </span>
           </div>
         ) : (
           <div className={`obs-expanded-card ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown}>
