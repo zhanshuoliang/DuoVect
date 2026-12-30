@@ -3840,6 +3840,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 .dv-shimmer-ring {
   position: relative;
+  flex-shrink: 0;
   padding: 1px;
   margin: auto;
   border-radius: 999px;

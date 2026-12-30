@@ -461,6 +461,7 @@ export function App() {
   const peekLeaveTimerRef = useRef(null);
   const quotaHoverTimerRef = useRef(null);
   const quotaHoverOpenRef = useRef(false);
+  const hoverSeqRef = useRef(0);
 
   useEffect(() => () => {
     if (quotaHoverTimerRef.current) clearTimeout(quotaHoverTimerRef.current);
@@ -1220,25 +1221,47 @@ export function App() {
       clearTimeout(quotaHoverTimerRef.current);
       quotaHoverTimerRef.current = null;
     }
-    setHoveredQuotaId(id);
-    if (!quotaHoverOpenRef.current) {
-      quotaHoverOpenRef.current = true;
-      if (native) void invoke("set_widget_quota_hover", { open: true });
+    const seq = ++hoverSeqRef.current;
+    if (quotaHoverOpenRef.current) {
+      setHoveredQuotaId(id);
+      return;
     }
+    quotaHoverOpenRef.current = true;
+    if (!native) {
+      setHoveredQuotaId(id);
+      return;
+    }
+    void invoke("set_widget_quota_hover", { open: true })
+      .catch(() => {})
+      .finally(() => {
+        requestAnimationFrame(() => {
+          if (hoverSeqRef.current === seq) {
+            setHoveredQuotaId(id);
+          }
+        });
+      });
   };
 
   const scheduleCloseQuotaHover = () => {
     if (quotaHoverTimerRef.current) clearTimeout(quotaHoverTimerRef.current);
     quotaHoverTimerRef.current = setTimeout(() => {
+      const seq = ++hoverSeqRef.current;
       setHoveredQuotaId(null);
       if (quotaHoverOpenRef.current) {
         quotaHoverOpenRef.current = false;
-        if (native) void invoke("set_widget_quota_hover", { open: false });
+        if (native) {
+          requestAnimationFrame(() => {
+            if (hoverSeqRef.current === seq) {
+              void invoke("set_widget_quota_hover", { open: false });
+            }
+          });
+        }
       }
-    }, 140);
+    }, 160);
   };
 
   const clearQuotaHoverImmediate = () => {
+    hoverSeqRef.current += 1;
     if (quotaHoverTimerRef.current) {
       clearTimeout(quotaHoverTimerRef.current);
       quotaHoverTimerRef.current = null;

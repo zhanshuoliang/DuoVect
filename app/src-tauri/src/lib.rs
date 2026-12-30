@@ -2635,8 +2635,8 @@ fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool, hover_card: 
                 (14.0, 92.0)
             },
             "right" | "left" => if hover_card { (308.0, 348.0) } else { (74.0, 348.0) },
-            "top" => if hover_card { (348.0, 268.0) } else { (348.0, 58.0) },
-            _ => if hover_card { (348.0, 268.0) } else { (348.0, 58.0) },
+            "top" => if hover_card { (380.0, 268.0) } else { (380.0, 58.0) },
+            _ => if hover_card { (380.0, 268.0) } else { (380.0, 58.0) },
         }
     }
 }
@@ -2724,16 +2724,9 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
     let cur_pos = w.outer_position().ok();
     let cur_size = w.outer_size().ok();
 
-    // Temporarily unlock resizable + low min_size so Windows never clamps narrow peek/dock width
-    let _ = w.set_resizable(true);
-    let _ = w.set_min_size(Some(tauri::LogicalSize::new(12.0, 30.0)));
-    let _ = w.set_size(tauri::LogicalSize::new(lw, lh));
-
-    let actual_size = w.outer_size().ok();
-    let pw = actual_size.map(|s| s.width as i32).unwrap_or(target_pw);
-    let ph = actual_size.map(|s| s.height as i32).unwrap_or(target_ph);
-
-    if let Some(mon) = monitor {
+    let pw = target_pw;
+    let ph = target_ph;
+    let target_pos = monitor.map(|mon| {
         let work = mon.work_area();
         let left = work.position.x;
         let top = work.position.y;
@@ -2749,7 +2742,7 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
         let clamp_x = |x: i32| x.clamp(left, (right - pw).max(left));
         let clamp_y = |y: i32| y.clamp(top, (bottom - ph).max(top));
 
-        let (nx, ny) = match dock {
+        match dock {
             "top" => {
                 let target_x = if explicit_snap && !expanded {
                     left + (work.size.width as i32 - pw) / 2
@@ -2790,8 +2783,49 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
                 };
                 (clamp_x(target_x), clamp_y(target_y))
             }
+        }
+    });
+
+    // Temporarily unlock resizable + low min_size so Windows never clamps narrow peek/dock width
+    let _ = w.set_resizable(true);
+    let _ = w.set_min_size(Some(tauri::LogicalSize::new(12.0, 30.0)));
+
+    let mut applied_atomic = false;
+    #[cfg(windows)]
+    if let (Some((nx, ny)), Ok(hwnd)) = (target_pos, w.hwnd()) {
+        extern "system" {
+            fn SetWindowPos(
+                h_wnd: *mut core::ffi::c_void,
+                h_wnd_insert_after: *mut core::ffi::c_void,
+                x: i32,
+                y: i32,
+                cx: i32,
+                cy: i32,
+                u_flags: u32,
+            ) -> i32;
+        }
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        const SWP_NOOWNERZORDER: u32 = 0x0200;
+        let ok = unsafe {
+            SetWindowPos(
+                hwnd.0 as *mut core::ffi::c_void,
+                std::ptr::null_mut(),
+                nx,
+                ny,
+                target_pw,
+                target_ph,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
         };
-        let _ = w.set_position(tauri::PhysicalPosition::new(nx, ny));
+        applied_atomic = ok != 0;
+    }
+
+    if !applied_atomic {
+        let _ = w.set_size(tauri::LogicalSize::new(lw, lh));
+        if let Some((nx, ny)) = target_pos {
+            let _ = w.set_position(tauri::PhysicalPosition::new(nx, ny));
+        }
     }
 
     let _ = w.set_resizable(false);
