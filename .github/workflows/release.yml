@@ -40,11 +40,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path release-win -Force | Out-Null
-          Copy-Item app/src-tauri/target/release/hopway.exe release-win/HopWay-Win64.exe
+          Copy-Item app/src-tauri/target/release/duovect.exe release-win/DuoVect-Win64.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: hopway-win64
-          path: release-win/HopWay-Win64.exe
+          name: duovect-win64
+          path: release-win/DuoVect-Win64.exe
 
   build-macos:
     runs-on: macos-latest
@@ -72,15 +72,15 @@ jobs:
         run: |
           mkdir -p release-mac
           BUNDLE_DIR="app/src-tauri/target/aarch64-apple-darwin/release/bundle"
-          cp "$BUNDLE_DIR"/dmg/*.dmg release-mac/HopWay-macOS-arm64.dmg
+          cp "$BUNDLE_DIR"/dmg/*.dmg release-mac/DuoVect-macOS-arm64.dmg
           APP_NAME=$(basename "$BUNDLE_DIR"/macos/*.app)
-          tar -czf release-mac/HopWay-macOS-arm64.app.tar.gz -C "$BUNDLE_DIR/macos" "$APP_NAME"
+          tar -czf release-mac/DuoVect-macOS-arm64.app.tar.gz -C "$BUNDLE_DIR/macos" "$APP_NAME"
       - uses: actions/upload-artifact@v4
         with:
-          name: hopway-macos
+          name: duovect-macos
           path: |
-            release-mac/HopWay-macOS-arm64.dmg
-            release-mac/HopWay-macOS-arm64.app.tar.gz
+            release-mac/DuoVect-macOS-arm64.dmg
+            release-mac/DuoVect-macOS-arm64.app.tar.gz
 
   build-android:
     runs-on: ubuntu-latest
@@ -127,15 +127,15 @@ jobs:
           "$BT/zipalign" -p -f 4 "$UNSIGNED" release-android/aligned.apk
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/hopway.jks
-            "$BT/apksigner" sign --ks /tmp/hopway.jks --ks-key-alias "${ANDROID_KEY_ALIAS:-hopway}" --ks-pass "pass:${ANDROID_KEYSTORE_PASS}" --key-pass "pass:${ANDROID_KEYSTORE_PASS}" --out release-android/HopWay-Android-arm64.apk release-android/aligned.apk
+            "$BT/apksigner" sign --ks /tmp/hopway.jks --ks-key-alias "${ANDROID_KEY_ALIAS:-hopway}" --ks-pass "pass:${ANDROID_KEYSTORE_PASS}" --key-pass "pass:${ANDROID_KEYSTORE_PASS}" --out release-android/DuoVect-Android-arm64.apk release-android/aligned.apk
             rm -f /tmp/hopway.jks
           else
-            cp release-android/aligned.apk release-android/HopWay-Android-arm64.apk
+            cp release-android/aligned.apk release-android/DuoVect-Android-arm64.apk
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: hopway-android
-          path: release-android/HopWay-Android-arm64.apk
+          name: duovect-android
+          path: release-android/DuoVect-Android-arm64.apk
 
   publish-release:
     needs: [build-windows, build-macos, build-android]
@@ -152,17 +152,17 @@ jobs:
           REPO="${{ github.repository }}"
           BASE="https://github.com/${REPO}/releases/download/${TAG}"
           mkdir -p dist-release
-          cp artifacts/hopway-win64/HopWay-Win64.exe dist-release/
-          cp artifacts/hopway-macos/HopWay-macOS-arm64.app.tar.gz dist-release/
-          cp artifacts/hopway-macos/HopWay-macOS-arm64.dmg dist-release/
-          cp artifacts/hopway-android/HopWay-Android-arm64.apk dist-release/
+          cp artifacts/duovect-win64/DuoVect-Win64.exe dist-release/
+          cp artifacts/duovect-macos/DuoVect-macOS-arm64.app.tar.gz dist-release/
+          cp artifacts/duovect-macos/DuoVect-macOS-arm64.dmg dist-release/
+          cp artifacts/duovect-android/DuoVect-Android-arm64.apk dist-release/
 
-          WIN_SHA=$(sha256sum dist-release/HopWay-Win64.exe | awk '{print $1}')
-          WIN_SIZE=$(stat -c%s dist-release/HopWay-Win64.exe)
-          MAC_SHA=$(sha256sum dist-release/HopWay-macOS-arm64.app.tar.gz | awk '{print $1}')
-          MAC_SIZE=$(stat -c%s dist-release/HopWay-macOS-arm64.app.tar.gz)
-          AND_SHA=$(sha256sum dist-release/HopWay-Android-arm64.apk | awk '{print $1}')
-          AND_SIZE=$(stat -c%s dist-release/HopWay-Android-arm64.apk)
+          WIN_SHA=$(sha256sum dist-release/DuoVect-Win64.exe | awk '{print $1}')
+          WIN_SIZE=$(stat -c%s dist-release/DuoVect-Win64.exe)
+          MAC_SHA=$(sha256sum dist-release/DuoVect-macOS-arm64.app.tar.gz | awk '{print $1}')
+          MAC_SIZE=$(stat -c%s dist-release/DuoVect-macOS-arm64.app.tar.gz)
+          AND_SHA=$(sha256sum dist-release/DuoVect-Android-arm64.apk | awk '{print $1}')
+          AND_SIZE=$(stat -c%s dist-release/DuoVect-Android-arm64.apk)
           PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
           cat > dist-release/latest.json <<EOF
@@ -172,17 +172,17 @@ jobs:
             "notes": "HopWay ${TAG} 自动发布版本（支持 Windows / macOS arm64 / Android arm64 OTA 升级）。",
             "platforms": {
               "windows-x86_64": {
-                "url": "${BASE}/HopWay-Win64.exe",
+                "url": "${BASE}/DuoVect-Win64.exe",
                 "sha256": "${WIN_SHA}",
                 "size": ${WIN_SIZE}
               },
               "darwin-aarch64": {
-                "url": "${BASE}/HopWay-macOS-arm64.app.tar.gz",
+                "url": "${BASE}/DuoVect-macOS-arm64.app.tar.gz",
                 "sha256": "${MAC_SHA}",
                 "size": ${MAC_SIZE}
               },
               "android-arm64": {
-                "url": "${BASE}/HopWay-Android-arm64.apk",
+                "url": "${BASE}/DuoVect-Android-arm64.apk",
                 "sha256": "${AND_SHA}",
                 "size": ${AND_SIZE}
               }
@@ -197,7 +197,7 @@ jobs:
           generate_release_notes: true
           files: |
             dist-release/latest.json
-            dist-release/HopWay-Win64.exe
-            dist-release/HopWay-macOS-arm64.app.tar.gz
-            dist-release/HopWay-macOS-arm64.dmg
-            dist-release/HopWay-Android-arm64.apk
+            dist-release/DuoVect-Win64.exe
+            dist-release/DuoVect-macOS-arm64.app.tar.gz
+            dist-release/DuoVect-macOS-arm64.dmg
+            dist-release/DuoVect-Android-arm64.apk

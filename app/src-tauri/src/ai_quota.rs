@@ -155,7 +155,8 @@ pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
 // ---------------- Helpers ----------------
 
 fn user_home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
+    std::env::var_os("DUOVECT_USER_HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
 }
@@ -461,10 +462,35 @@ fn resolve_agy_binary() -> PathBuf {
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let base = PathBuf::from(local);
         for rel in [
+            "agy\\bin\\agy.exe",
             "Microsoft\\WinGet\\Links\\agy.exe",
             "Programs\\Antigravity\\bin\\agy.exe",
         ] {
             let candidate = base.join(rel);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(home) = user_home_dir() {
+            for rel in [
+                ".local/bin/agy",
+                ".antigravity/antigravity/bin/agy",
+            ] {
+                let candidate = home.join(rel);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+        for abs in [
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy",
+            "/Applications/Antigravity.app/Contents/Resources/app/bin/agy",
+        ] {
+            let candidate = PathBuf::from(abs);
             if candidate.is_file() {
                 return candidate;
             }
@@ -500,6 +526,9 @@ fn collect_antigravity(proxy_url: Option<&str>, allow_remote: bool) -> ProviderQ
 
     let mut cmd = Command::new(resolve_agy_binary());
     cmd.arg("usage");
+    if let Some(home) = user_home_dir() {
+        cmd.env("HOME", home);
+    }
     if let Some(p) = proxy_url.filter(|s| !s.is_empty()) {
         cmd.env("HTTP_PROXY", p)
             .env("HTTPS_PROXY", p)

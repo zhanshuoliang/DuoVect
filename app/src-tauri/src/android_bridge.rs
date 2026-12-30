@@ -53,7 +53,7 @@ mod imp {
     static BRIDGE: OnceLock<AndroidHandles> = OnceLock::new();
 
     #[no_mangle]
-    pub extern "system" fn Java_com_kuaige_hopway_HopWayBridge_nativeInitBridge(
+    pub extern "system" fn Java_com_kuaige_duovect_HopWayBridge_nativeInitBridge(
         env: JNIEnv,
         _caller: JClass,
         bridge_cls: JClass,
@@ -104,7 +104,7 @@ mod imp {
             .and_then(|v| v.l())
             .map_err(|e| format!("无法获取 ClassLoader：{e}"))?;
         let cls_name = env
-            .new_string("com.kuaige.hopway.HopWayBridge")
+            .new_string("com.kuaige.duovect.HopWayBridge")
             .map_err(|e| format!("构造类名失败：{e}"))?;
         let cls_obj = env
             .call_method(

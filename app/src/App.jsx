@@ -1902,7 +1902,7 @@ export function App() {
   };
 
   const handleApplyOrInstallOta = async () => {
-    if (!native || otaInstalling) return;
+    if (!native || otaInstalling || otaDownloading) return;
     setOtaInstalling(true);
     try {
       if (otaReady) {
@@ -4685,18 +4685,20 @@ export function App() {
             <button
               type="button"
               className="fc-btn filled sm"
-              disabled={otaInstalling}
+              disabled={otaInstalling || otaDownloading}
               onClick={() => void handleApplyOrInstallOta()}
             >
               {otaInstalling
                 ? t("settings.downloading")
-                : otaReady
-                  ? t("ota.restartNow")
-                  : t("ota.downloadNow")}
+                : otaDownloading
+                  ? t("ota.pillDownloading", { v: otaVer })
+                  : otaReady
+                    ? t("ota.restartNow")
+                    : t("ota.downloadNow")}
             </button>
             <button
               type="button"
-              className="fc-btn outlined sm"
+              className="fc-btn tonal sm"
               onClick={() => {
                 setPage("settings");
                 setSettingsTab("updates");

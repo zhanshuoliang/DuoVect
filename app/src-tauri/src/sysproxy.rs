@@ -336,14 +336,16 @@ pub fn read_launch_at_login() -> bool {
         let Ok(key) = root.open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_READ) else {
             return false;
         };
-        let val: String = key.get_value("HopWay").unwrap_or_default();
-        !val.trim().is_empty()
+        let val: String = key.get_value("DuoVect").unwrap_or_default();
+        let legacy: String = key.get_value("HopWay").unwrap_or_default();
+        !val.trim().is_empty() || !legacy.trim().is_empty()
     }
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME") {
-            let plist = std::path::PathBuf::from(home).join("Library/LaunchAgents/com.kuaige.hopway.plist");
-            return plist.is_file();
+            let agents = std::path::PathBuf::from(home).join("Library/LaunchAgents");
+            return agents.join("com.kuaige.duovect.plist").is_file()
+                || agents.join("com.kuaige.hopway.plist").is_file();
         }
         false
     }
@@ -364,8 +366,10 @@ pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
         if enabled {
             let exe = std::env::current_exe().map_err(|_| "无法获取 DuoVect 程序路径")?;
             let value = format!("\"{}\"", exe.to_string_lossy());
-            key.set_value("HopWay", &value).map_err(|_| "写入 Windows 开机自启失败")?;
+            key.set_value("DuoVect", &value).map_err(|_| "写入 Windows 开机自启失败")?;
+            let _ = key.delete_value("HopWay");
         } else {
+            let _ = key.delete_value("DuoVect");
             let _ = key.delete_value("HopWay");
         }
         let _ = KEY_WRITE;
@@ -375,7 +379,8 @@ pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
     {
         let home = std::env::var_os("HOME").ok_or("找不到用户主目录")?;
         let agents_dir = std::path::PathBuf::from(home).join("Library/LaunchAgents");
-        let plist_path = agents_dir.join("com.kuaige.hopway.plist");
+        let plist_path = agents_dir.join("com.kuaige.duovect.plist");
+        let legacy_path = agents_dir.join("com.kuaige.hopway.plist");
         if enabled {
             std::fs::create_dir_all(&agents_dir).map_err(|_| "无法创建 LaunchAgents 目录")?;
             let exe = std::env::current_exe().map_err(|_| "无法获取 DuoVect 程序路径")?;
@@ -390,7 +395,7 @@ pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.kuaige.hopway</string>
+  <string>com.kuaige.duovect</string>
   <key>ProgramArguments</key>
   <array>
     <string>{exe_xml}</string>
@@ -402,8 +407,14 @@ pub fn set_launch_at_login(enabled: bool) -> Result<bool, String> {
 "#
             );
             std::fs::write(&plist_path, plist.as_bytes()).map_err(|_| "写入 macOS 开机自启配置失败")?;
-        } else if plist_path.exists() {
-            let _ = std::fs::remove_file(&plist_path);
+            let _ = std::fs::remove_file(&legacy_path);
+        } else {
+            if plist_path.exists() {
+                let _ = std::fs::remove_file(&plist_path);
+            }
+            if legacy_path.exists() {
+                let _ = std::fs::remove_file(&legacy_path);
+            }
         }
         Ok(read_launch_at_login())
     }
@@ -433,7 +444,9 @@ pub fn refresh_launch_at_login_path_if_enabled() {
 
 // ---------------- Windows UAC-Free Elevated Logon Task (免重复 UAC 提权服务任务) ----------------
 
-const ELEVATED_TASK_NAME: &str = "HopWayElevated";
+const ELEVATED_TASK_NAME: &str = "DuoVectElevated";
+#[cfg(windows)]
+const LEGACY_ELEVATED_TASK_NAME: &str = "HopWayElevated";
 
 #[cfg(windows)]
 fn elevated_task_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, bool)>> {
@@ -443,16 +456,21 @@ fn elevated_task_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant
 }
 
 #[cfg(windows)]
-fn query_elevated_service_task_uncached() -> bool {
+fn query_schtask_exists(name: &str) -> bool {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut cmd = Command::new("schtasks.exe");
-    cmd.args(["/Query", "/TN", ELEVATED_TASK_NAME])
+    cmd.args(["/Query", "/TN", name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(0x08000000);
     cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn query_elevated_service_task_uncached() -> bool {
+    query_schtask_exists(ELEVATED_TASK_NAME) || query_schtask_exists(LEGACY_ELEVATED_TASK_NAME)
 }
 
 #[cfg(not(windows))]
@@ -513,16 +531,26 @@ pub fn set_elevated_service_task(enabled: bool) -> Result<bool, String> {
             if !out.status.success() {
                 return Err("创建免 UAC 提权任务失败：请先以管理员身份运行 DuoVect 后再开启".into());
             }
-            // Remove standard HKCU Run key so DuoVect never launches twice at login
+            // Remove standard HKCU Run key & legacy scheduled task so DuoVect never launches twice at login
             let _ = set_launch_at_login(false);
-        } else {
-            let mut cmd = Command::new("schtasks.exe");
-            cmd.args(["/Delete", "/F", "/TN", ELEVATED_TASK_NAME])
+            let mut del_legacy = Command::new("schtasks.exe");
+            del_legacy
+                .args(["/Delete", "/F", "/TN", LEGACY_ELEVATED_TASK_NAME])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .creation_flags(0x08000000);
-            let _ = cmd.status();
+            let _ = del_legacy.status();
+        } else {
+            for name in [ELEVATED_TASK_NAME, LEGACY_ELEVATED_TASK_NAME] {
+                let mut cmd = Command::new("schtasks.exe");
+                cmd.args(["/Delete", "/F", "/TN", name])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(0x08000000);
+                let _ = cmd.status();
+            }
         }
         let actual = query_elevated_service_task_uncached();
         if let Ok(mut g) = elevated_task_cache().lock() {

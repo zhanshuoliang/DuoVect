@@ -62,18 +62,18 @@ jobs:
         run: |
           mkdir -p release-artifacts
           BUNDLE_DIR="app/src-tauri/target/aarch64-apple-darwin/release/bundle"
-          cp "$BUNDLE_DIR"/dmg/*.dmg release-artifacts/HopWay-macOS-arm64.dmg
+          cp "$BUNDLE_DIR"/dmg/*.dmg release-artifacts/DuoVect-macOS-arm64.dmg
           APP_NAME=$(basename "$BUNDLE_DIR"/macos/*.app)
-          tar -czf release-artifacts/HopWay-macOS-arm64.app.tar.gz -C "$BUNDLE_DIR/macos" "$APP_NAME"
+          tar -czf release-artifacts/DuoVect-macOS-arm64.app.tar.gz -C "$BUNDLE_DIR/macos" "$APP_NAME"
           ls -lh release-artifacts
 
       - name: Upload HopWay macOS arm64 Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: HopWay-macOS-arm64
+          name: DuoVect-macOS-arm64
           path: |
-            release-artifacts/HopWay-macOS-arm64.dmg
-            release-artifacts/HopWay-macOS-arm64.app.tar.gz
+            release-artifacts/DuoVect-macOS-arm64.dmg
+            release-artifacts/DuoVect-macOS-arm64.app.tar.gz
           retention-days: 30
 
       - name: Attach to GitHub Release (on tag push)
@@ -81,8 +81,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release-artifacts/HopWay-macOS-arm64.dmg
-            release-artifacts/HopWay-macOS-arm64.app.tar.gz
+            release-artifacts/DuoVect-macOS-arm64.dmg
+            release-artifacts/DuoVect-macOS-arm64.app.tar.gz
 
       - name: Update latest.json with macOS arm64 asset (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -104,14 +104,14 @@ jobs:
 
           tag = os.environ["GITHUB_REF_NAME"]
           repo = os.environ["GITHUB_REPOSITORY"]
-          tar_path = Path("release-artifacts/HopWay-macOS-arm64.app.tar.gz")
+          tar_path = Path("release-artifacts/DuoVect-macOS-arm64.app.tar.gz")
           manifest_path = Path("release-artifacts/latest.json")
           data = tar_path.read_bytes()
           sha = hashlib.sha256(data).hexdigest()
 
           manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
           manifest.setdefault("platforms", {})["darwin-aarch64"] = {
-              "url": f"https://github.com/{repo}/releases/download/{tag}/HopWay-macOS-arm64.app.tar.gz",
+              "url": f"https://github.com/{repo}/releases/download/{tag}/DuoVect-macOS-arm64.app.tar.gz",
               "sha256": sha,
               "size": len(data),
           }

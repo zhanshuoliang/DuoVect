@@ -27,10 +27,12 @@ use std::{
         Arc, Mutex,
     },
 };
+#[cfg(all(not(target_os = "android"), not(target_os = "macos")))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 #[cfg(not(target_os = "android"))]
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
+    tray::{TrayIcon, TrayIconBuilder},
     Emitter, Manager, State,
 };
 #[cfg(target_os = "android")]
@@ -233,13 +235,76 @@ pub(crate) fn region_from_node_name(name: &str) -> Option<String> {
     if matches.len() == 1 { Some(matches[0].to_owned()) } else { None }
 }
 
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path, skip_name: Option<&str>) {
+    let Ok(entries) = std::fs::read_dir(src) else { return };
+    let _ = std::fs::create_dir_all(dst);
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if skip_name.is_some_and(|s| s == name_str) {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to, skip_name);
+        } else if from.is_file() && !to.exists() {
+            let _ = std::fs::copy(&from, &to);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if name_str == ".hopway-vault.key" {
+                    let _ = std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600));
+                } else if name_str == "mihomo" {
+                    let _ = std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755));
+                }
+            }
+        }
+    }
+}
+
+fn migrate_legacy_hopway_data_dir(new_dir: &std::path::Path) {
+    if new_dir.join("hopway-v2.dat").is_file() {
+        return;
+    }
+    let Some(parent) = new_dir.parent() else { return };
+    let legacy = parent.join("com.kuaige.hopway");
+    if legacy == new_dir || !legacy.is_dir() {
+        return;
+    }
+    let has_data = legacy.join("hopway-v2.dat").is_file() || legacy.join("core").is_dir();
+    if !has_data {
+        return;
+    }
+    let _ = std::fs::create_dir_all(new_dir);
+    for file in ["hopway-v2.dat", ".hopway-vault.key"] {
+        let src = legacy.join(file);
+        let dst = new_dir.join(file);
+        if src.is_file() && !dst.exists() {
+            let _ = std::fs::copy(&src, &dst);
+            #[cfg(unix)]
+            if file == ".hopway-vault.key" {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+    for sub in ["core", "geodata", "runtime", "logs"] {
+        let src = legacy.join(sub);
+        if src.is_dir() {
+            let skip = if sub == "runtime" { Some("mihomo.log") } else { None };
+            copy_dir_recursive(&src, &new_dir.join(sub), skip);
+        }
+    }
+}
+
 fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
         if let Ok(h) = std::env::var("DUOVECT_USER_HOME") {
             let trimmed = h.trim();
             if !trimmed.is_empty() {
-                return Ok(PathBuf::from(trimmed).join("Library/Application Support/com.kuaige.hopway"));
+                return Ok(PathBuf::from(trimmed).join("Library/Application Support/com.kuaige.duovect"));
             }
         }
         let p = app.path().app_data_dir().map_err(|_| "无法定位 DuoVect 数据目录")?;
@@ -260,7 +325,7 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
             if let Some(user) = console_user {
                 let candidate = PathBuf::from("/Users").join(user).join("Library/Application Support");
                 if candidate.is_dir() {
-                    return Ok(candidate.join("com.kuaige.hopway"));
+                    return Ok(candidate.join("com.kuaige.duovect"));
                 }
             }
         }
@@ -3474,20 +3539,46 @@ async fn sync_dev_tool_proxies(
 
 #[tauri::command]
 fn relaunch_as_admin(app: tauri::AppHandle, state: State<'_, RuntimeState>, enable_tun: bool) -> Result<(), String> {
-    if enable_tun {
+    #[cfg(target_os = "macos")]
+    {
+        mihomo_core::install_macos_tun_helper()?;
         let path = config_file(&app)?;
-        let mut cfg = state.config.lock().unwrap();
-        cfg.tun_enabled = true;
-        store::save(&path, &cfg)?;
+        let dir = app_data_dir(&app)?;
+        let cfg = {
+            let mut c = state.config.lock().unwrap();
+            if enable_tun {
+                c.tun_enabled = true;
+            }
+            store::save(&path, &c)?;
+            c.clone()
+        };
+        diagnostics::invalidate_tun_check_cache();
+        let mihomo = Arc::clone(&state.mihomo);
+        let c_for_start = cfg.clone();
+        let _ = std::thread::spawn(move || {
+            let _ = mihomo.start_or_restart(&c_for_start, &dir);
+        });
+        state.gatekeeper.push_log("ok", "已安装 macOS TUN Helper（GUI 保持普通用户以正常显示菜单栏托盘）");
+        emit_overview(&app, &state);
+        return Ok(());
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if enable_tun {
+            let path = config_file(&app)?;
+            let mut cfg = state.config.lock().unwrap();
+            cfg.tun_enabled = true;
+            store::save(&path, &cfg)?;
+        }
 
-    // Stop current core & restore sysproxy cleanly BEFORE launching elevated instance so ports are free
-    state.mihomo.stop();
-    state.sysproxy.restore_on_exit();
+        // Stop current core & restore sysproxy cleanly BEFORE launching elevated instance so ports are free
+        state.mihomo.stop();
+        state.sysproxy.restore_on_exit();
 
-    spawn_elevated_self()?;
-    app.exit(0);
-    Ok(())
+        spawn_elevated_self()?;
+        app.exit(0);
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -3773,6 +3864,10 @@ fn try_run_cli() -> Option<i32> {
 }
 
 pub fn run_desktop_or_cli() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().any(|a| a == "--mac-tun-helper") {
+        std::process::exit(mihomo_core::run_macos_tun_helper());
+    }
     if let Some(code) = try_run_cli() {
         std::process::exit(code);
     }
@@ -3789,6 +3884,7 @@ pub fn run() {
         .manage(WidgetDockState::default())
         .setup(|app| {
             let data_dir = app_data_dir(app.handle()).expect("data dir");
+            migrate_legacy_hopway_data_dir(&data_dir);
             let cfg_path = config_file(app.handle()).expect("data dir");
             #[cfg(target_os = "android")]
             android_bridge::seed_bundled_assets(&data_dir);
@@ -3801,9 +3897,10 @@ pub fn run() {
             }
             let initial_cfg = store::load(&cfg_path).unwrap_or_default();
 
-            // If user enabled TUN mode previously, auto-request elevation on launch so TUN virtual NIC
-            // comes up immediately for Codex / Antigravity without silently falling back to non-TUN.
-            #[cfg(not(target_os = "android"))]
+            // On Windows, auto-request elevation on launch when TUN was enabled previously.
+            // On macOS, keep the GUI running as the logged-in user so the menu bar tray icon always works;
+            // privileged TUN uses the LaunchDaemon helper (`--mac-tun-helper`).
+            #[cfg(windows)]
             if initial_cfg.tun_enabled
                 && !firewall::is_elevated()
                 && !std::env::args().any(|a| a == "--no-auto-elevate")
@@ -4230,8 +4327,9 @@ pub fn run() {
                     .icon(tray_icon_img)
                     .tooltip("DuoVect · Net Cage")
                     .menu(&menu)
-                    .show_menu_on_left_click(false)
+                    .show_menu_on_left_click(cfg!(target_os = "macos"))
                     .on_tray_icon_event(|tray, event| {
+                        #[cfg(not(target_os = "macos"))]
                         if let TrayIconEvent::Click {
                             button: MouseButton::Left,
                             button_state: MouseButtonState::Up,
@@ -4240,6 +4338,8 @@ pub fn run() {
                         {
                             show_main(tray.app_handle().clone());
                         }
+                        #[cfg(target_os = "macos")]
+                        let _ = (tray, event);
                     })
                     .on_menu_event(|app, event| match event.id().as_ref() {
                         "main" => show_main(app.clone()),
@@ -4350,17 +4450,29 @@ pub fn run() {
                                 let (Some(st), Ok(path), Ok(dir)) = (app_c.try_state::<RuntimeState>(), config_file(&app_c), app_data_dir(&app_c)) else { return };
                                 let next_tun = !st.config.lock().unwrap().tun_enabled;
                                 if next_tun && !firewall::is_elevated() {
+                                    #[cfg(target_os = "macos")]
                                     {
-                                        let mut c = st.config.lock().unwrap();
-                                        c.tun_enabled = true;
-                                        let _ = store::save(&path, &c);
+                                        let install_res = tauri::async_runtime::spawn_blocking(mihomo_core::install_macos_tun_helper).await;
+                                        if !matches!(install_res, Ok(Ok(()))) {
+                                            st.gatekeeper.push_log("warn", "已取消安装 macOS TUN Helper，未开启 TUN");
+                                            emit_overview(&app_c, &st);
+                                            return;
+                                        }
                                     }
-                                    st.mihomo.stop();
-                                    st.sysproxy.restore_on_exit();
-                                    if spawn_elevated_self().is_ok() {
-                                        app_c.exit(0);
+                                    #[cfg(not(target_os = "macos"))]
+                                    {
+                                        {
+                                            let mut c = st.config.lock().unwrap();
+                                            c.tun_enabled = true;
+                                            let _ = store::save(&path, &c);
+                                        }
+                                        st.mihomo.stop();
+                                        st.sysproxy.restore_on_exit();
+                                        if spawn_elevated_self().is_ok() {
+                                            app_c.exit(0);
+                                        }
+                                        return;
                                     }
-                                    return;
                                 }
                                 let cfg = {
                                     let mut c = st.config.lock().unwrap();
@@ -4714,5 +4826,24 @@ mod tests {
         assert_eq!(resolve_snapped_dock("peek", 200, 300, 300, 72, 84), "float");
         // Keeps current dock in deadzone between snap and unsnap
         assert_eq!(resolve_snapped_dock("peek", 200, 300, 78, 72, 84), "peek");
+    }
+
+    #[test]
+    fn migrates_legacy_hopway_data_dir_once() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("com.kuaige.hopway");
+        let new_dir = root.path().join("com.kuaige.duovect");
+        std::fs::create_dir_all(legacy.join("runtime")).unwrap();
+        std::fs::write(legacy.join("hopway-v2.dat"), b"vault-data").unwrap();
+        std::fs::write(legacy.join(".hopway-vault.key"), b"key-data").unwrap();
+        std::fs::write(legacy.join("runtime/config.yaml"), b"port: 7897").unwrap();
+        std::fs::write(legacy.join("runtime/mihomo.log"), b"old-log").unwrap();
+
+        super::migrate_legacy_hopway_data_dir(&new_dir);
+        assert_eq!(std::fs::read(new_dir.join("hopway-v2.dat")).unwrap(), b"vault-data");
+        assert_eq!(std::fs::read(new_dir.join(".hopway-vault.key")).unwrap(), b"key-data");
+        assert!(new_dir.join("runtime/config.yaml").is_file());
+        assert!(!new_dir.join("runtime/mihomo.log").exists());
+        assert!(legacy.join("hopway-v2.dat").is_file());
     }
 }

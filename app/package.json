@@ -1,6 +1,6 @@
 {
-  "name": "hopway",
-  "version": "4.33.3",
+  "name": "duovect",
+  "version": "4.34.0",
   "private": true,
   "type": "module",
   "scripts": {

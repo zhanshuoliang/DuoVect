@@ -255,6 +255,8 @@ pub struct MihomoManager {
     last_error: Mutex<Option<String>>,
     runtime_config_path: Mutex<Option<PathBuf>>,
     static_gate_open: AtomicBool,
+    #[cfg(target_os = "macos")]
+    helper_active: AtomicBool,
 }
 
 impl Default for MihomoManager {
@@ -266,8 +268,278 @@ impl Default for MihomoManager {
             last_error: Mutex::new(None),
             runtime_config_path: Mutex::new(None),
             static_gate_open: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            helper_active: AtomicBool::new(false),
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_helper {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    pub const HELPER_SOCK: &str = "/var/run/com.kuaige.duovect.helper.sock";
+    pub const HELPER_LABEL: &str = "com.kuaige.duovect.helper";
+    pub const HELPER_PLIST: &str = "/Library/LaunchDaemons/com.kuaige.duovect.helper.plist";
+
+    fn send_cmd(payload: &serde_json::Value, timeout_ms: u64) -> Result<serde_json::Value, String> {
+        let mut stream = UnixStream::connect(HELPER_SOCK)
+            .map_err(|e| format!("无法连接 macOS TUN Helper：{e}"))?;
+        let to = Some(Duration::from_millis(timeout_ms));
+        let _ = stream.set_read_timeout(to);
+        let _ = stream.set_write_timeout(to);
+        let mut line = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+        line.push('\n');
+        stream
+            .write_all(line.as_bytes())
+            .map_err(|e| format!("写入 macOS TUN Helper 失败：{e}"))?;
+        let _ = stream.flush();
+        let mut reader = BufReader::new(stream);
+        let mut resp = String::new();
+        reader
+            .read_line(&mut resp)
+            .map_err(|e| format!("读取 macOS TUN Helper 响应失败：{e}"))?;
+        serde_json::from_str(resp.trim())
+            .map_err(|e| format!("macOS TUN Helper 响应格式无效：{e}"))
+    }
+
+    pub fn is_available() -> bool {
+        if !Path::new(HELPER_SOCK).exists() {
+            return false;
+        }
+        send_cmd(&serde_json::json!({ "cmd": "ping" }), 150)
+            .ok()
+            .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
+            .unwrap_or(false)
+    }
+
+    pub fn status_running() -> bool {
+        send_cmd(&serde_json::json!({ "cmd": "status" }), 300)
+            .ok()
+            .and_then(|v| v.get("running").and_then(|b| b.as_bool()))
+            .unwrap_or(false)
+    }
+
+    pub fn stop() {
+        let _ = send_cmd(&serde_json::json!({ "cmd": "stop" }), 1500);
+    }
+
+    pub fn start(
+        binary: &Path,
+        data_dir: &Path,
+        config_path: &Path,
+        log_path: &Path,
+    ) -> Result<(), String> {
+        let resp = send_cmd(
+            &serde_json::json!({
+                "cmd": "start",
+                "binary": binary.to_string_lossy(),
+                "dataDir": data_dir.to_string_lossy(),
+                "configPath": config_path.to_string_lossy(),
+                "logPath": log_path.to_string_lossy(),
+            }),
+            3000,
+        )?;
+        if resp.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            Ok(())
+        } else {
+            let err = resp
+                .get("error")
+                .and_then(|s| s.as_str())
+                .unwrap_or("macOS TUN Helper 启动 Mihomo 失败");
+            Err(err.to_owned())
+        }
+    }
+
+    pub fn install() -> Result<(), String> {
+        let exe = env::current_exe().map_err(|_| "无法获取当前 DuoVect 程序路径")?;
+        let exe_xml = exe
+            .to_string_lossy()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{HELPER_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exe_xml}</string>
+    <string>--mac-tun-helper</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/duovect-helper.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/duovect-helper.log</string>
+</dict>
+</plist>
+"#
+        );
+        let tmp_plist = "/tmp/com.kuaige.duovect.helper.plist";
+        fs::write(tmp_plist, plist.as_bytes()).map_err(|_| "无法写入临时 Helper plist")?;
+        let sh = format!(
+            "cp '{tmp_plist}' '{HELPER_PLIST}' && chown root:wheel '{HELPER_PLIST}' && chmod 644 '{HELPER_PLIST}' && rm -f '{tmp_plist}' && (launchctl bootout system '{HELPER_PLIST}' 2>/dev/null || true) && launchctl bootstrap system '{HELPER_PLIST}' && launchctl kickstart -k system/{HELPER_LABEL}"
+        );
+        let apple = format!(
+            "do shell script \"{}\" with administrator privileges",
+            sh.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let status = Command::new("/usr/bin/osascript")
+            .args(["-e", &apple])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|_| "无法请求 macOS 管理员授权安装 TUN Helper")?;
+        if !status.success() {
+            let _ = fs::remove_file(tmp_plist);
+            return Err("已取消 macOS 管理员授权".into());
+        }
+        for _ in 0..27 {
+            if is_available() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Err("macOS TUN Helper 安装完成但未及时就绪，请检查 /tmp/duovect-helper.log".into())
+    }
+
+    pub fn run_daemon() -> i32 {
+        let _ = fs::remove_file(HELPER_SOCK);
+        let listener = match UnixListener::bind(HELPER_SOCK) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("[duovect-helper] bind failed: {e}");
+                return 1;
+            }
+        };
+        let _ = fs::set_permissions(HELPER_SOCK, fs::Permissions::from_mode(0o666));
+        let managed: Mutex<Option<Child>> = Mutex::new(None);
+
+        for stream_res in listener.incoming() {
+            let Ok(stream) = stream_res else { continue };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let mut writer = match stream.try_clone() {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
+                continue;
+            }
+            let req: serde_json::Value = match serde_json::from_str(line.trim()) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = writeln!(writer, "{}", serde_json::json!({"ok": false, "error": e.to_string()}));
+                    continue;
+                }
+            };
+            let cmd = req.get("cmd").and_then(|s| s.as_str()).unwrap_or("");
+            let resp = match cmd {
+                "ping" => serde_json::json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }),
+                "status" => {
+                    let mut g = managed.lock().unwrap();
+                    let running = match g.as_mut() {
+                        Some(child) => match child.try_wait() {
+                            Ok(None) => true,
+                            _ => {
+                                *g = None;
+                                false
+                            }
+                        },
+                        None => false,
+                    };
+                    serde_json::json!({ "ok": true, "running": running })
+                }
+                "stop" => {
+                    let mut g = managed.lock().unwrap();
+                    if let Some(mut child) = g.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                    drop(g);
+                    flush_windows_dns_cache();
+                    serde_json::json!({ "ok": true })
+                }
+                "start" => {
+                    let binary = req.get("binary").and_then(|s| s.as_str()).unwrap_or("");
+                    let data_dir = req.get("dataDir").and_then(|s| s.as_str()).unwrap_or("");
+                    let config_path = req.get("configPath").and_then(|s| s.as_str()).unwrap_or("");
+                    let log_path = req.get("logPath").and_then(|s| s.as_str()).unwrap_or("");
+                    let bin_path = Path::new(binary);
+                    let valid_bin = bin_path.file_name() == Some(OsStr::new("mihomo")) && bin_path.is_file();
+                    let valid_cfg = config_path.ends_with("/runtime/config.yaml") && Path::new(config_path).is_file();
+                    let valid_dir = data_dir.contains("com.kuaige.duovect") || data_dir.contains("com.kuaige.hopway");
+                    if !valid_bin || !valid_cfg || !valid_dir {
+                        serde_json::json!({ "ok": false, "error": "invalid start arguments" })
+                    } else {
+                        let mut g = managed.lock().unwrap();
+                        if let Some(mut child) = g.take() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                        let log_file = if !log_path.is_empty() {
+                            fs::File::create(log_path).ok()
+                        } else {
+                            None
+                        };
+                        let stderr_cfg = log_file
+                            .as_ref()
+                            .and_then(|f| f.try_clone().ok())
+                            .map(Stdio::from)
+                            .unwrap_or_else(Stdio::null);
+                        let stdout_cfg = log_file.map(Stdio::from).unwrap_or_else(Stdio::null);
+                        match Command::new(bin_path)
+                            .args(["-d", data_dir, "-f", config_path])
+                            .env("SAFE_PATHS", Path::new(data_dir).join("geodata"))
+                            .stdin(Stdio::null())
+                            .stdout(stdout_cfg)
+                            .stderr(stderr_cfg)
+                            .spawn()
+                        {
+                            Ok(child) => {
+                                *g = Some(child);
+                                serde_json::json!({ "ok": true })
+                            }
+                            Err(e) => serde_json::json!({ "ok": false, "error": format!("spawn failed: {e}") }),
+                        }
+                    }
+                }
+                _ => serde_json::json!({ "ok": false, "error": "unknown command" }),
+            };
+            let _ = writeln!(writer, "{resp}");
+            let _ = writer.flush();
+        }
+        0
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn run_macos_tun_helper() -> i32 {
+    macos_helper::run_daemon()
+}
+
+#[cfg(target_os = "macos")]
+pub fn macos_tun_helper_available() -> bool {
+    macos_helper::is_available()
+}
+
+#[cfg(target_os = "macos")]
+pub fn install_macos_tun_helper() -> Result<(), String> {
+    macos_helper::install()
 }
 
 fn k(s: &str) -> Value { Value::String(s.to_owned()) }
@@ -968,15 +1240,23 @@ impl MihomoManager {
         let mut guard = self.child.lock().unwrap();
         if let Some(child) = guard.as_mut() {
             match child.try_wait() {
-                Ok(None) => true,
+                Ok(None) => return true,
                 _ => {
                     *guard = None;
-                    false
                 }
             }
-        } else {
-            false
         }
+        drop(guard);
+        #[cfg(target_os = "macos")]
+        {
+            if self.helper_active.load(Ordering::Relaxed) {
+                if macos_helper::status_running() {
+                    return true;
+                }
+                self.helper_active.store(false, Ordering::Relaxed);
+            }
+        }
+        false
     }
 
     pub fn stop(&self) {
@@ -988,6 +1268,12 @@ impl MihomoManager {
             flush_windows_dns_cache();
         } else {
             drop(guard);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if self.helper_active.swap(false, Ordering::Relaxed) || macos_helper::is_available() {
+                macos_helper::stop();
+            }
         }
         #[cfg(target_os = "android")]
         crate::android_bridge::stop_vpn();
@@ -1126,30 +1412,61 @@ impl MihomoManager {
         };
 
         let mut started_ok = false;
-        for attempt in 0..2 {
-            let child = spawn_once()?;
-            *self.child.lock().unwrap() = Some(child);
-            *self.controller_port.lock().unwrap() = cfg.controller_port;
-            *self.runtime_config_path.lock().unwrap() = Some(final_path.clone());
+        #[cfg(target_os = "macos")]
+        let use_mac_helper = cfg.tun_enabled
+            && !crate::firewall::is_process_root()
+            && macos_helper::is_available();
+        #[cfg(not(target_os = "macos"))]
+        let use_mac_helper = false;
 
-            // Poll up to 2.5s for controller port to become reachable while verifying child stays alive
-            let ctrl_addr = std::net::SocketAddr::from(([127, 0, 0, 1], cfg.controller_port));
-            for _ in 0..25 {
-                std::thread::sleep(Duration::from_millis(100));
-                if !self.is_running() {
-                    break;
+        if use_mac_helper {
+            #[cfg(target_os = "macos")]
+            {
+                macos_helper::start(&binary, app_data_dir, &final_path, &log_path)?;
+                self.helper_active.store(true, Ordering::Relaxed);
+                *self.controller_port.lock().unwrap() = cfg.controller_port;
+                *self.runtime_config_path.lock().unwrap() = Some(final_path.clone());
+                let ctrl_addr = std::net::SocketAddr::from(([127, 0, 0, 1], cfg.controller_port));
+                for _ in 0..35 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if !self.is_running() {
+                        break;
+                    }
+                    if std::net::TcpStream::connect_timeout(&ctrl_addr, Duration::from_millis(60)).is_ok() {
+                        started_ok = true;
+                        break;
+                    }
                 }
-                if std::net::TcpStream::connect_timeout(&ctrl_addr, Duration::from_millis(60)).is_ok() {
+                if self.is_running() {
+                    started_ok = true;
+                }
+            }
+        } else {
+            for attempt in 0..2 {
+                let child = spawn_once()?;
+                *self.child.lock().unwrap() = Some(child);
+                *self.controller_port.lock().unwrap() = cfg.controller_port;
+                *self.runtime_config_path.lock().unwrap() = Some(final_path.clone());
+
+                // Poll up to 2.5s for controller port to become reachable while verifying child stays alive
+                let ctrl_addr = std::net::SocketAddr::from(([127, 0, 0, 1], cfg.controller_port));
+                for _ in 0..25 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if !self.is_running() {
+                        break;
+                    }
+                    if std::net::TcpStream::connect_timeout(&ctrl_addr, Duration::from_millis(60)).is_ok() {
+                        started_ok = true;
+                        break;
+                    }
+                }
+                if started_ok || self.is_running() {
                     started_ok = true;
                     break;
                 }
-            }
-            if started_ok || self.is_running() {
-                started_ok = true;
-                break;
-            }
-            if attempt == 0 {
-                std::thread::sleep(Duration::from_millis(500));
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
             }
         }
 

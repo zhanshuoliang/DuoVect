@@ -11,8 +11,8 @@ use std::{
 pub const RULE_PREFIX: &str = "HopWay-NetCage-";
 const RULE_GROUP: &str = "HopWay Net Cage";
 
-/// Cached check whether the current HopWay process is running with elevated admin/root privilege.
-pub fn is_elevated() -> bool {
+/// Cached check whether the current process itself is running with elevated admin/root privilege.
+pub fn is_process_root() -> bool {
     static ELEVATED: OnceLock<bool> = OnceLock::new();
     *ELEVATED.get_or_init(|| {
         #[cfg(windows)]
@@ -49,6 +49,19 @@ pub fn is_elevated() -> bool {
                 .unwrap_or(false)
         }
     })
+}
+
+/// Check whether TUN / privileged operations are currently available.
+/// On macOS, a non-root GUI can run TUN through the privileged LaunchDaemon helper.
+pub fn is_elevated() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        is_process_root() || crate::mihomo_core::macos_tun_helper_available()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        is_process_root()
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]

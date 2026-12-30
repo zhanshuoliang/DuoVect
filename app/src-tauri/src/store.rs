@@ -590,9 +590,23 @@ fn protect(data: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     Ok(result)
 }
 
-/// macOS / Android / Unix local vault encryption backed by Keychain (macOS) or random per-install key file.
+/// macOS / Android / Unix local vault encryption backed by a shared 0600 per-install key file
+/// (migrating from macOS Keychain when present so normal-user and elevated-root processes share the same key).
 #[cfg(not(windows))]
 fn vault_master_key(vault_dir: Option<&Path>) -> Result<[u8; 32], String> {
+    // 1. Check shared per-install key file first so normal and elevated processes always match
+    if let Some(dir) = vault_dir {
+        let key_path = dir.join(".hopway-vault.key");
+        if let Ok(existing) = fs::read(&key_path) {
+            if existing.len() == 32 {
+                let mut key = [0u8; 32];
+                key.copy_from_slice(&existing);
+                return Ok(key);
+            }
+        }
+    }
+
+    // 2. macOS legacy Keychain migration: if a key already exists in the login Keychain, mirror it to disk
     #[cfg(target_os = "macos")]
     {
         use base64::Engine;
@@ -609,40 +623,29 @@ fn vault_master_key(vault_dir: Option<&Path>) -> Result<[u8; 32], String> {
                     if bytes.len() == 32 {
                         let mut key = [0u8; 32];
                         key.copy_from_slice(&bytes);
+                        if let Some(dir) = vault_dir {
+                            let _ = fs::create_dir_all(dir);
+                            let key_path = dir.join(".hopway-vault.key");
+                            if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
+                                if tmp.write_all(&key).is_ok() && tmp.persist(&key_path).is_ok() {
+                                    #[cfg(unix)]
+                                    {
+                                        use std::os::unix::fs::PermissionsExt;
+                                        let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
+                                    }
+                                }
+                            }
+                        }
                         return Ok(key);
                     }
                 }
             }
         }
-        let mut raw_key = [0u8; 32];
-        let a = uuid::Uuid::new_v4();
-        let b = uuid::Uuid::new_v4();
-        raw_key[..16].copy_from_slice(a.as_bytes());
-        raw_key[16..].copy_from_slice(b.as_bytes());
-        let encoded = base64::engine::general_purpose::STANDARD.encode(raw_key);
-        if let Ok(st) = Command::new("/usr/bin/security")
-            .args(["add-generic-password", "-U", "-a", "hopway", "-s", "com.kuaige.hopway.vault", "-w", &encoded])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-        {
-            if st.success() {
-                return Ok(raw_key);
-            }
-        }
     }
 
-    // Android / Unix per-install random 32-byte key stored inside private app_data_dir
+    // 3. Generate and persist a new 32-byte random key inside private app_data_dir
     if let Some(dir) = vault_dir {
         let key_path = dir.join(".hopway-vault.key");
-        if let Ok(existing) = fs::read(&key_path) {
-            if existing.len() == 32 {
-                let mut key = [0u8; 32];
-                key.copy_from_slice(&existing);
-                return Ok(key);
-            }
-        }
         let _ = fs::create_dir_all(dir);
         let mut raw_key = [0u8; 32];
         raw_key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -659,7 +662,7 @@ fn vault_master_key(vault_dir: Option<&Path>) -> Result<[u8; 32], String> {
         }
     }
 
-    // Fallback (headless CI or locked keychain): deterministic per-user key derived from HOME + salt
+    // Fallback (headless CI or unwritable dir): deterministic per-user key derived from HOME + salt
     use sha2::{Digest, Sha256};
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
     let mut h = Sha256::new();

@@ -53,10 +53,10 @@ if (-not $SkipBuild) {
   cargo build --offline --release --manifest-path app/src-tauri/Cargo.toml --features tauri/custom-protocol
   if ($LASTEXITCODE -ne 0) { Fail "Windows release build failed" }
 
-  $exePath = "app/src-tauri/target/release/hopway.exe"
+  $exePath = "app/src-tauri/target/release/duovect.exe"
   if ($StagingDir) {
     New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
-    $dst = Join-Path $StagingDir "HopWay-Win64.exe"
+    $dst = Join-Path $StagingDir "DuoVect-Win64.exe"
     Copy-Item -Force $exePath $dst
     $exePath = $dst
   }
@@ -78,7 +78,7 @@ if (-not $SkipBuild) {
 
 # 3. Verify Android APK if present in StagingDir
 if ($StagingDir) {
-  $apkPath = Join-Path $StagingDir "HopWay-Android-arm64.apk"
+  $apkPath = Join-Path $StagingDir "DuoVect-Android-arm64.apk"
   if (Test-Path $apkPath) {
     $expectedCert = (Get-Content -Raw -Encoding UTF8 "release-signing-certificate.sha256").Trim().ToLower()
     $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:LOCALAPPDATA\Android\Sdk" }
@@ -88,8 +88,8 @@ if ($StagingDir) {
     $apksigner = Join-Path $bt.FullName "apksigner.bat"
 
     $badging = (& $aapt2 dump badging $apkPath) -join "`n"
-    if ($badging -notmatch "package: name='com\.kuaige\.hopway'.*versionName='$([regex]::Escape($Version))'") {
-      Fail "APK package or versionName does not match com.kuaige.hopway / $Version"
+    if ($badging -notmatch "package: name='com\.kuaige\.duovect'.*versionName='$([regex]::Escape($Version))'") {
+      Fail "APK package or versionName does not match com.kuaige.duovect / $Version"
     }
     if ($badging -notmatch "application-label:'DuoVect'") {
       Fail "APK application-label is not DuoVect"
@@ -100,7 +100,7 @@ if ($StagingDir) {
     }
     $apkFi = Get-Item $apkPath
     $apkSha = (Get-FileHash -Algorithm SHA256 $apkPath).Hash.ToLower()
-    Ok "Android APK verified: com.kuaige.hopway v$Version, label=DuoVect, cert matched"
+    Ok "Android APK verified: com.kuaige.duovect v$Version, label=DuoVect, cert matched"
     Write-Host "APK_SIZE=$($apkFi.Length)"
     Write-Host "APK_SHA256=$apkSha"
   }

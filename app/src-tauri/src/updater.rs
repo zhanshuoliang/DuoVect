@@ -164,7 +164,7 @@ fn fetch_text_desktop(url: &str, proxy_port: Option<u16>) -> Result<String, Stri
             "--max-time",
             "18",
             "-H",
-            "User-Agent: HopWay-OTA",
+            "User-Agent: DuoVect-OTA",
             "-H",
             "Cache-Control: no-cache",
         ]);
@@ -205,7 +205,7 @@ fn fetch_text_android(url: &str, proxy_port: Option<u16>) -> Result<String, Stri
     attempts.push(None);
     let mut last_err = "Android 检查更新失败".to_owned();
     for proxy in attempts {
-        match crate::android_bridge::http_get(url, proxy, Some("HopWay-OTA"), 12_000, 15_000, 512 * 1024) {
+        match crate::android_bridge::http_get(url, proxy, Some("DuoVect-OTA"), 12_000, 15_000, 512 * 1024) {
             Ok((status, _, body)) if (200..300).contains(&status) && !body.is_empty() => {
                 return Ok(String::from_utf8_lossy(&body).into_owned());
             }
@@ -400,7 +400,7 @@ where
                 "--max-time",
                 "300",
                 "-H",
-                "User-Agent: HopWay-OTA",
+                "User-Agent: DuoVect-OTA",
                 "-o",
             ]);
             cmd.arg(&part_path);
@@ -488,8 +488,8 @@ pub fn apply_downloaded_update(downloaded_path: &Path) -> Result<bool, String> {
 
         let current_exe = std::env::current_exe().map_err(|_| "无法获取当前可执行文件路径")?;
         let pid = std::process::id();
-        let script_path = std::env::temp_dir().join("hopway-ota-apply.ps1");
-        let log_path = std::env::temp_dir().join("hopway-ota.log");
+        let script_path = std::env::temp_dir().join("duovect-ota-apply.ps1");
+        let log_path = std::env::temp_dir().join("duovect-ota.log");
         let cur_s = current_exe.to_string_lossy().replace('\'', "''");
         let new_s = downloaded_path.to_string_lossy().replace('\'', "''");
         let bak_s = format!("{cur_s}.old");
@@ -582,7 +582,7 @@ Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
             .ok_or("仅支持从 .app 包内执行 macOS 自动更新")?
             .to_path_buf();
         let pid = std::process::id();
-        let script_path = std::env::temp_dir().join("hopway-ota-apply.sh");
+        let script_path = std::env::temp_dir().join("duovect-ota-apply.sh");
         let script = format!(
             "#!/bin/sh\nwhile kill -0 {pid} 2>/dev/null; do sleep 0.3; done\nTMP=$(mktemp -d)\ntar -xzf '{}' -C \"$TMP\" || exit 1\nNEW_APP=$(find \"$TMP\" -maxdepth 2 -name '*.app' | head -n 1)\n[ -d \"$NEW_APP\" ] || exit 1\nrm -rf '{}'\nmv \"$NEW_APP\" '{}'\nopen -n '{}'\nrm -rf \"$TMP\" '{}' \"$0\"\n",
             downloaded_path.display(),
