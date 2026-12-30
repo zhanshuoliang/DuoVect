@@ -83,7 +83,7 @@ export function AiQuotaPage({
       <div className="fc-page-head" style={{ flexWrap: "wrap", gap: 12 }}>
         <h1 className="fc-page-title">{t("quota.title")}</h1>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <div className="fc-settings-tabs" role="tablist">
+          <div className="fc-settings-seg" role="tablist">
             {[
               ["today", t("quota.rangeToday")],
               ["7d", t("quota.range7d")],
@@ -95,7 +95,7 @@ export function AiQuotaPage({
                 type="button"
                 role="tab"
                 aria-selected={range === id}
-                className={`fc-settings-tab ${range === id ? "active" : ""}`}
+                className={range === id ? "active" : ""}
                 onClick={() => onRangeChange(id)}
               >
                 {label}

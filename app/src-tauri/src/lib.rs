@@ -144,6 +144,7 @@ struct WidgetDockInner {
     dock: String,
     expanded: bool,
     peek_open: bool,
+    hover_card: bool,
     move_seq: u64,
     ignore_move_until: std::time::Instant,
 }
@@ -156,6 +157,7 @@ impl Default for WidgetDockState {
             dock: "float".into(),
             expanded: false,
             peek_open: false,
+            hover_card: false,
             move_seq: 0,
             ignore_move_until: std::time::Instant::now(),
         }))
@@ -334,7 +336,7 @@ fn on_gate_snapshot(app: &tauri::AppHandle, snap: &gatekeeper::GatekeeperSnapsho
             g.dock == "peek" && !g.expanded && !g.peek_open
         };
         if need_open {
-            apply_widget_geometry(app, "peek", false, false, true);
+            apply_widget_geometry(app, "peek", false, false, true, false);
         }
     }
     {
@@ -2622,15 +2624,19 @@ fn hide_widget(app: tauri::AppHandle) {
         let _ = &app;
     }
 }
-fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool) -> (f64, f64) {
+fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool, hover_card: bool) -> (f64, f64) {
     if expanded {
         (376.0, 316.0)
     } else {
         match dock {
-            "peek" => if peek_open { (74.0, 348.0) } else { (14.0, 92.0) },
-            "right" | "left" => (74.0, 348.0),
-            "top" => (228.0, 58.0),
-            _ => (228.0, 58.0),
+            "peek" => if peek_open {
+                if hover_card { (308.0, 348.0) } else { (74.0, 348.0) }
+            } else {
+                (14.0, 92.0)
+            },
+            "right" | "left" => if hover_card { (308.0, 348.0) } else { (74.0, 348.0) },
+            "top" => if hover_card { (348.0, 268.0) } else { (348.0, 58.0) },
+            _ => if hover_card { (348.0, 268.0) } else { (348.0, 58.0) },
         }
     }
 }
@@ -2686,22 +2692,22 @@ fn evaluate_widget_snap(app: &tauri::AppHandle) {
     let next_dock = resolve_snapped_dock(&cur_dock, d_top, d_left, d_right, snap_dist, unsnap_dist);
 
     if next_dock != cur_dock || next_dock != "float" {
-        apply_widget_geometry(app, next_dock, false, false, if next_dock == "peek" { peek_open } else { false });
+        apply_widget_geometry(app, next_dock, false, false, if next_dock == "peek" { peek_open } else { false }, false);
     }
     }
 }
 
-fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, explicit_snap: bool, peek_open: bool) {
+fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, explicit_snap: bool, peek_open: bool, hover_card: bool) {
     #[cfg(target_os = "android")]
     {
-        let _ = (app, dock, expanded, explicit_snap, peek_open);
+        let _ = (app, dock, expanded, explicit_snap, peek_open, hover_card);
         return;
     }
     #[cfg(not(target_os = "android"))]
     {
     let Some(w) = app.get_webview_window("widget") else { return };
     let scale = w.scale_factor().unwrap_or(1.0);
-    let (lw, lh) = widget_logical_size(dock, expanded, peek_open);
+    let (lw, lh) = widget_logical_size(dock, expanded, peek_open, hover_card);
     let target_pw = (lw * scale).round() as i32;
     let target_ph = (lh * scale).round() as i32;
 
@@ -2710,6 +2716,7 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
         g.dock = dock.to_owned();
         g.expanded = expanded;
         g.peek_open = peek_open;
+        g.hover_card = hover_card;
         g.ignore_move_until = std::time::Instant::now() + std::time::Duration::from_millis(450);
     }
 
@@ -2776,6 +2783,8 @@ fn apply_widget_geometry(app: &tauri::AppHandle, dock: &str, expanded: bool, exp
                 };
                 let target_y = if explicit_snap && !expanded {
                     bottom - ph - pad * 2
+                } else if !expanded && cur_w == pw {
+                    cur_y
                 } else {
                     cur_y + (cur_h - ph) / 2
                 };
@@ -2805,7 +2814,7 @@ fn set_widget_dock(app: tauri::AppHandle, dock: String) {
         "top" | "right" | "left" | "peek" => dock.as_str(),
         _ => "float",
     };
-    apply_widget_geometry(&app, valid, false, true, false);
+    apply_widget_geometry(&app, valid, false, true, false, false);
 }
 
 #[tauri::command]
@@ -2817,7 +2826,19 @@ fn set_widget_peek_open(app: tauri::AppHandle, state: State<'_, WidgetDockState>
     if dock != "peek" || expanded || cur_open == open {
         return;
     }
-    apply_widget_geometry(&app, "peek", false, false, open);
+    apply_widget_geometry(&app, "peek", false, false, open, false);
+}
+
+#[tauri::command]
+fn set_widget_quota_hover(app: tauri::AppHandle, state: State<'_, WidgetDockState>, open: bool) {
+    let (dock, expanded, peek_open, cur_hover) = {
+        let g = state.0.lock().unwrap();
+        (g.dock.clone(), g.expanded, g.peek_open, g.hover_card)
+    };
+    if expanded || (dock == "peek" && !peek_open) || cur_hover == open {
+        return;
+    }
+    apply_widget_geometry(&app, &dock, false, false, peek_open, open);
 }
 
 #[tauri::command]
@@ -2886,7 +2907,7 @@ async fn snap_widget_after_drag(app: tauri::AppHandle) {
 #[tauri::command]
 fn set_widget_expanded(app: tauri::AppHandle, state: State<'_, WidgetDockState>, expanded: bool) {
     let dock = state.0.lock().unwrap().dock.clone();
-    apply_widget_geometry(&app, &dock, expanded, false, false);
+    apply_widget_geometry(&app, &dock, expanded, false, false, false);
 }
 
 fn spawn_elevated_self() -> Result<(), String> {
@@ -3209,11 +3230,6 @@ async fn get_ai_quota(
     }
     .to_owned();
     let do_force = force.unwrap_or(false);
-    if !do_force {
-        if let Some(cached) = state.ai_quota_cache.get_if_fresh(&range_key, 240) {
-            return Ok(cached);
-        }
-    }
     let (ak, sk, hop_mode, daily_port, cage_port) = {
         let cfg = state.config.lock().unwrap();
         (
@@ -3237,6 +3253,12 @@ async fn get_ai_quota(
     } else {
         (None, false)
     };
+    let cache_key = format!("{range_key}:{}", if allow_agy_remote { "open" } else { "wait" });
+    if !do_force {
+        if let Some(cached) = state.ai_quota_cache.get_if_fresh(&cache_key, 240) {
+            return Ok(cached);
+        }
+    }
     let cache = Arc::clone(&state.ai_quota_cache);
     let range_c = range_key.clone();
     let snap = tauri::async_runtime::spawn_blocking(move || {
@@ -3250,7 +3272,7 @@ async fn get_ai_quota(
     })
     .await
     .map_err(|_| "采集 AI 额度异常")?;
-    cache.set(&range_key, snap.clone());
+    cache.set(&cache_key, snap.clone());
     Ok(snap)
 }
 
@@ -4488,6 +4510,7 @@ pub fn run() {
             get_widget_dock,
             set_widget_dock,
             set_widget_peek_open,
+            set_widget_quota_hover,
             quick_recover_relay,
             snap_widget_after_drag,
             set_widget_expanded,

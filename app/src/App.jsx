@@ -372,6 +372,8 @@ export function App() {
   const [page, setPage] = useState("dashboard");
   const [navGroupsOpen, setNavGroupsOpen] = useState({ core: true, system: true });
   const [proxyTab, setProxyTab] = useState("relay"); // "relay" | "exit" | "fallback"
+  const [cageTab, setCageTab] = useState("apps"); // "apps" | "env" | "verify"
+  const [profilesTab, setProfilesTab] = useState("relay"); // "relay" | "exit" | "import"
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [maximized, setMaximized] = useState(false);
@@ -455,7 +457,14 @@ export function App() {
   const [widgetPeekOpen, setWidgetPeekOpen] = useState(false);
   const [widgetIpCopied, setWidgetIpCopied] = useState(false);
   const [widgetRecovering, setWidgetRecovering] = useState(false);
+  const [hoveredQuotaId, setHoveredQuotaId] = useState(null);
   const peekLeaveTimerRef = useRef(null);
+  const quotaHoverTimerRef = useRef(null);
+  const quotaHoverOpenRef = useRef(false);
+
+  useEffect(() => () => {
+    if (quotaHoverTimerRef.current) clearTimeout(quotaHoverTimerRef.current);
+  }, []);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -715,6 +724,14 @@ export function App() {
     const timer = setInterval(() => void refreshQuota(false, quotaRange), 300000);
     return () => clearInterval(timer);
   }, [isAndroid, quotaRange, refreshQuota]);
+
+  useEffect(() => {
+    if (!native || isAndroid) return;
+    const isSingleRelay = (overview.store.hopMode || "dual") === "single_relay";
+    if (overview.gate.state === "open" || (overview.core.running && isSingleRelay)) {
+      void refreshQuota(false, quotaRange);
+    }
+  }, [isAndroid, overview.core.running, overview.gate.state, overview.store.hopMode, quotaRange, refreshQuota]);
 
   useEffect(() => {
     if (page !== "logs") return;
@@ -1198,7 +1215,40 @@ export function App() {
     fn();
   };
 
+  const openQuotaHover = (id) => {
+    if (quotaHoverTimerRef.current) {
+      clearTimeout(quotaHoverTimerRef.current);
+      quotaHoverTimerRef.current = null;
+    }
+    setHoveredQuotaId(id);
+    if (!quotaHoverOpenRef.current) {
+      quotaHoverOpenRef.current = true;
+      if (native) void invoke("set_widget_quota_hover", { open: true });
+    }
+  };
+
+  const scheduleCloseQuotaHover = () => {
+    if (quotaHoverTimerRef.current) clearTimeout(quotaHoverTimerRef.current);
+    quotaHoverTimerRef.current = setTimeout(() => {
+      setHoveredQuotaId(null);
+      if (quotaHoverOpenRef.current) {
+        quotaHoverOpenRef.current = false;
+        if (native) void invoke("set_widget_quota_hover", { open: false });
+      }
+    }, 140);
+  };
+
+  const clearQuotaHoverImmediate = () => {
+    if (quotaHoverTimerRef.current) {
+      clearTimeout(quotaHoverTimerRef.current);
+      quotaHoverTimerRef.current = null;
+    }
+    setHoveredQuotaId(null);
+    quotaHoverOpenRef.current = false;
+  };
+
   const handleToggleWidgetExpanded = () => {
+    clearQuotaHoverImmediate();
     const next = !widgetExpanded;
     setWidgetExpanded(next);
     if (native) void invoke("set_widget_expanded", { expanded: next });
@@ -1227,6 +1277,7 @@ export function App() {
     if (widgetDock !== "peek" || widgetExpanded || isTrippedNow) return;
     if (peekLeaveTimerRef.current) clearTimeout(peekLeaveTimerRef.current);
     peekLeaveTimerRef.current = setTimeout(() => {
+      clearQuotaHoverImmediate();
       setWidgetPeekOpen(false);
       if (native) void invoke("set_widget_peek_open", { open: false });
     }, 260);
@@ -1400,6 +1451,100 @@ export function App() {
           ? `↓${liveSpeedShort}`
           : statusText;
 
+    const fmtWidgetReset = (iso) => {
+      if (!iso) return "—";
+      const target = Date.parse(iso);
+      if (!Number.isFinite(target)) return "—";
+      const diffSec = Math.max(0, Math.floor((target - Date.now()) / 1000));
+      if (diffSec === 0) return "即将重置";
+      const d = Math.floor(diffSec / 86400);
+      const h = Math.floor((diffSec % 86400) / 3600);
+      const m = Math.floor((diffSec % 3600) / 60);
+      if (d > 0) return `${d}d ${h}h`;
+      if (h > 0) return `${h}h ${m}m`;
+      return `${Math.max(1, m)}m`;
+    };
+    const fmtWidgetTokens = (n) => {
+      const num = Number(n) || 0;
+      if (num >= 100_000_000) return `${(num / 100_000_000).toFixed(2)}亿`;
+      if (num >= 10_000) return `${(num / 10_000).toFixed(num >= 1_000_000 ? 1 : 2)}万`;
+      return num.toLocaleString();
+    };
+    const quotaDefs = [
+      { id: "codex", label: "Codex", color: "#2dd4bf", fallback: 100 },
+      { id: "volcengine", label: "火山引擎", color: "#2563eb", fallback: null },
+      { id: "antigravity", label: "Antigravity", color: "#3b82f6", fallback: null },
+    ];
+    const hoveredDef = hoveredQuotaId ? quotaDefs.find((d) => d.id === hoveredQuotaId) : null;
+    const hoveredProv = hoveredDef ? (quotaSnap?.providers || []).find((x) => x.id === hoveredDef.id) : null;
+    const renderProviderGlyph = (id, sz = 13) => {
+      if (id === "codex") return <IconBrandOpenai size={sz + 1} stroke={1.9} />;
+      if (id === "volcengine") {
+        return (
+          <svg width={sz} height={sz} viewBox="0 0 24 24" fill="currentColor">
+            <path d="M3.5 18.5L9.4 6.8l3.5 6.9 2.3-4.1 5.3 8.9h-17z" />
+          </svg>
+        );
+      }
+      return (
+        <svg width={sz} height={sz} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 3.4c1.8 0 3.2 1.6 4.4 4.7l3.2 8.9c.3.9-.4 1.8-1.3 1.6l-1.7-.4c-1-.3-1.7-1.2-2.2-2.4-.5-1.5-1.3-2.7-2.4-2.7s-1.9 1.2-2.4 2.7c-.5 1.2-1.2 2.1-2.2 2.4l-1.7.4c-.9.2-1.6-.7-1.3-1.6l3.2-8.9C8.8 5 10.2 3.4 12 3.4z" />
+        </svg>
+      );
+    };
+    const renderQuotaPopover = () => {
+      if (!hoveredDef) return null;
+      return (
+        <div
+          className="dv-cap-quota-pop no-drag"
+          onMouseEnter={() => openQuotaHover(hoveredDef.id)}
+          onMouseLeave={scheduleCloseQuotaHover}
+          onClick={guardClick(() => native && invoke("show_main"))}
+        >
+          <div className="dv-cqp-head">
+            <span className="dv-cqp-icon" style={{ color: hoveredDef.color }}>
+              {renderProviderGlyph(hoveredDef.id, 14)}
+            </span>
+            <div className="dv-cqp-title-wrap">
+              <div className="dv-cqp-title">{hoveredProv?.name || hoveredDef.label}</div>
+              <div className="dv-cqp-plan">{hoveredProv?.plan || "—"}</div>
+            </div>
+          </div>
+          <div className="dv-cqp-body">
+            {hoveredProv?.windows && hoveredProv.windows.length > 0 ? (
+              hoveredProv.windows.map((w) => (
+                <div key={w.label} className="dv-cqp-row">
+                  <div className="dv-cqp-meta">
+                    <span className="dv-cqp-label">{w.label}</span>
+                    <span className="dv-cqp-reset mono">{fmtWidgetReset(w.resetsAt)}</span>
+                    <span className={`dv-cqp-pct mono ${w.low ? "err" : ""}`}>{w.remainingPct}%</span>
+                  </div>
+                  <div className="dv-cqp-track">
+                    <div
+                      className="dv-cqp-fill"
+                      style={{
+                        width: `${Math.max(2, w.remainingPct)}%`,
+                        background: w.low ? "#fb7185" : hoveredDef.color,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="dv-cqp-empty">
+                {hoveredProv?.error || hoveredProv?.plan || "暂无额度数据"}
+              </div>
+            )}
+          </div>
+          {hoveredProv?.todayTokens > 0 && (
+            <div className="dv-cqp-foot mono">
+              今日消耗 · {fmtWidgetTokens(hoveredProv.todayTokens)} tokens
+            </div>
+          )}
+        </div>
+      );
+    };
+
     return (
       <div
         className={`obs-stage dock-${widgetDock} ${widgetExpanded ? "expanded" : ""}`}
@@ -1419,121 +1564,170 @@ export function App() {
             <span className={`dv-peek-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
           </div>
         ) : isSideDock ? (
-          <div
-            className={`dv-shimmer-ring ${fxState}`}
-            onMouseDown={handleWidgetMouseDown}
-            title={ipHoverTitle}
-          >
-            <div className={`dv-capsule-side ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
-              <WidgetParticleCanvas orientation="v" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
-              <button
-                className="dv-fg dv-orb-btn"
-                onClick={guardClick(() => native && invoke("show_main"))}
-                title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
-              >
-                <span className={`dv-orb ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
-              </button>
+          <div className="dv-side-dock-shell">
+            {renderQuotaPopover()}
+            <div
+              className={`dv-shimmer-ring ${fxState}`}
+              onMouseDown={handleWidgetMouseDown}
+              title={ipHoverTitle}
+            >
+              <div className={`dv-capsule-side ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
+                <WidgetParticleCanvas orientation="v" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
+                <button
+                  className="dv-fg dv-orb-btn"
+                  onClick={guardClick(() => native && invoke("show_main"))}
+                  title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
+                >
+                  <span className={`dv-orb ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
+                </button>
 
-              <div className="dv-fg dv-ab-route-v" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-                <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`} title={`H1: ${activeRelayNode?.name || "-"}`}>
-                  {h1Code}
-                </span>
-                <div className={`dv-eq ${eqCls}`}>
-                  <span /><span /><span /><span />
+                <div className="dv-fg dv-ab-route-v" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+                  <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`} title={`H1: ${activeRelayNode?.name || "-"}`}>
+                    {h1Code}
+                  </span>
+                  <div className={`dv-eq ${eqCls}`}>
+                    <span /><span /><span /><span />
+                  </div>
+                  <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`} title={isTripped ? "BLOCKED" : `H2: ${pinnedDisplay}`}>
+                    {isTripped ? "CUT" : h2Code}
+                  </span>
                 </div>
-                <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`} title={isTripped ? "BLOCKED" : `H2: ${pinnedDisplay}`}>
-                  {isTripped ? "CUT" : h2Code}
-                </span>
-              </div>
 
-              <div className={`dv-fg dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-                {capsuleReadout}
-              </div>
+                <div className={`dv-fg dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+                  {capsuleReadout}
+                </div>
 
-              <div className="dv-fg dv-cap-rings-stack" onClick={guardClick(() => native && invoke("show_main"))} title={t("nav.quota")}>
-                <span className="dv-cap-rings-div" />
-                {[
-                  { id: "codex", color: "#2dd4bf", fallback: 100 },
-                  { id: "volcengine", color: "#2563eb", fallback: null },
-                  { id: "antigravity", color: "#3b82f6", fallback: null },
-                ].map((item) => {
-                  const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
-                  const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
-                  const circ = 88;
-                  const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
-                  const isLow = Boolean(p?.lowAlert);
-                  return (
-                    <div key={item.id} className="dv-cap-ring-item">
-                      <div className="dv-cap-ring-wrap">
-                        <svg className="dv-cap-ring-svg" viewBox="0 0 34 34">
-                          <circle className="dv-cap-ring-track" cx="17" cy="17" r="14" />
-                          <circle
-                            className="dv-cap-ring-prog"
-                            cx="17"
-                            cy="17"
-                            r="14"
-                            stroke={item.color}
-                            strokeDasharray={circ}
-                            strokeDashoffset={dashOffset}
-                          />
-                        </svg>
-                        <span className="dv-cap-ring-icon">
-                          {item.id === "codex" && (
-                            <IconBrandOpenai size={14} stroke={1.9} />
-                          )}
-                          {item.id === "volcengine" && (
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M3.5 18.5L9.4 6.8l3.5 6.9 2.3-4.1 5.3 8.9h-17z" />
-                            </svg>
-                          )}
-                          {item.id === "antigravity" && (
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M12 3.4c1.8 0 3.2 1.6 4.4 4.7l3.2 8.9c.3.9-.4 1.8-1.3 1.6l-1.7-.4c-1-.3-1.7-1.2-2.2-2.4-.5-1.5-1.3-2.7-2.4-2.7s-1.9 1.2-2.4 2.7c-.5 1.2-1.2 2.1-2.2 2.4l-1.7.4c-.9.2-1.6-.7-1.3-1.6l3.2-8.9C8.8 5 10.2 3.4 12 3.4z" />
-                            </svg>
-                          )}
+                <div className="dv-fg dv-cap-rings-stack" onClick={guardClick(() => native && invoke("show_main"))}>
+                  <span className="dv-cap-rings-div" />
+                  {quotaDefs.map((item) => {
+                    const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
+                    const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
+                    const circ = 88;
+                    const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
+                    const isLow = Boolean(p?.lowAlert);
+                    const tipLines = p?.windows?.length
+                      ? [
+                          `${p.name} (${p.plan})`,
+                          ...p.windows.map((w) => `${w.label}: ${w.remainingPct}% (${fmtWidgetReset(w.resetsAt)})`),
+                        ].join("\n")
+                      : `${p?.name || item.label}: ${p?.error || p?.plan || "暂无数据"}`;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`dv-cap-ring-item ${hoveredQuotaId === item.id ? "active" : ""}`}
+                        onMouseEnter={() => openQuotaHover(item.id)}
+                        onMouseLeave={scheduleCloseQuotaHover}
+                        title={tipLines}
+                      >
+                        <div className="dv-cap-ring-wrap">
+                          <svg className="dv-cap-ring-svg" viewBox="0 0 34 34">
+                            <circle className="dv-cap-ring-track" cx="17" cy="17" r="14" />
+                            <circle
+                              className="dv-cap-ring-prog"
+                              cx="17"
+                              cy="17"
+                              r="14"
+                              stroke={item.color}
+                              strokeDasharray={circ}
+                              strokeDashoffset={dashOffset}
+                            />
+                          </svg>
+                          <span className="dv-cap-ring-icon">
+                            {renderProviderGlyph(item.id, 13)}
+                          </span>
+                        </div>
+                        <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
+                          {pct != null ? `${pct}%` : "—"}
                         </span>
                       </div>
-                      <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
-                        {pct != null ? `${pct}%` : "—"}
-                      </span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
         ) : !widgetExpanded ? (
-          <div
-            className={`dv-shimmer-ring ${fxState}`}
-            onMouseDown={handleWidgetMouseDown}
-            title={ipHoverTitle}
-          >
-            <div className={`dv-capsule-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
-              <WidgetParticleCanvas orientation="h" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
-              <div className="dv-fg" style={{ gap: 7 }}>
-                <button
-                  className="dv-orb-btn sm"
-                  onClick={guardClick(() => native && invoke("show_main"))}
-                  title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
-                >
-                  <span className={`dv-orb sm ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
-                </button>
-                <div className="dv-ab-route-h" onClick={guardClick(handleToggleWidgetExpanded)}>
-                  <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`}>{h1Code}</span>
-                  <span className="dv-hop-sep">·</span>
-                  <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`}>{isTripped ? "CUT" : h2Code}</span>
+          <div className="dv-top-dock-shell">
+            <div
+              className={`dv-shimmer-ring ${fxState}`}
+              onMouseDown={handleWidgetMouseDown}
+              title={ipHoverTitle}
+            >
+              <div className={`dv-capsule-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
+                <WidgetParticleCanvas orientation="h" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
+                <div className="dv-fg" style={{ gap: 7 }}>
+                  <button
+                    className="dv-orb-btn sm"
+                    onClick={guardClick(() => native && invoke("show_main"))}
+                    title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
+                  >
+                    <span className={`dv-orb sm ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
+                  </button>
+                  <div className="dv-ab-route-h" onClick={guardClick(handleToggleWidgetExpanded)}>
+                    <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`}>{h1Code}</span>
+                    <span className="dv-hop-sep">·</span>
+                    <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`}>{isTripped ? "CUT" : h2Code}</span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="dv-fg" style={{ gap: 8 }} onClick={guardClick(handleToggleWidgetExpanded)}>
-                <div className={`dv-eq ${eqCls}`}>
-                  <span /><span /><span /><span />
+                <div className="dv-fg" style={{ gap: 7 }} onClick={guardClick(handleToggleWidgetExpanded)}>
+                  <div className={`dv-eq ${eqCls}`}>
+                    <span /><span /><span /><span />
+                  </div>
+                  <span className={`dv-capsule-stat mono ${gateVis.cls}`}>
+                    {capsuleReadout}
+                  </span>
                 </div>
-                <span className={`dv-capsule-stat mono ${gateVis.cls}`}>
-                  {capsuleReadout}
-                </span>
+
+                <div className="dv-fg dv-cap-rings-h" onClick={guardClick(() => native && invoke("show_main"))}>
+                  <span className="dv-cap-rings-vdiv" />
+                  {quotaDefs.map((item) => {
+                    const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
+                    const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
+                    const circ = 63;
+                    const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
+                    const isLow = Boolean(p?.lowAlert);
+                    const tipLines = p?.windows?.length
+                      ? [
+                          `${p.name} (${p.plan})`,
+                          ...p.windows.map((w) => `${w.label}: ${w.remainingPct}% (${fmtWidgetReset(w.resetsAt)})`),
+                        ].join("\n")
+                      : `${p?.name || item.label}: ${p?.error || p?.plan || "暂无数据"}`;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`dv-cap-ring-item-h ${hoveredQuotaId === item.id ? "active" : ""}`}
+                        onMouseEnter={() => openQuotaHover(item.id)}
+                        onMouseLeave={scheduleCloseQuotaHover}
+                        title={tipLines}
+                      >
+                        <div className="dv-cap-ring-wrap sm">
+                          <svg className="dv-cap-ring-svg sm" viewBox="0 0 26 26">
+                            <circle className="dv-cap-ring-track" cx="13" cy="13" r="10" />
+                            <circle
+                              className="dv-cap-ring-prog"
+                              cx="13"
+                              cy="13"
+                              r="10"
+                              stroke={item.color}
+                              strokeDasharray={circ}
+                              strokeDashoffset={dashOffset}
+                            />
+                          </svg>
+                          <span className="dv-cap-ring-icon">
+                            {renderProviderGlyph(item.id, 10)}
+                          </span>
+                        </div>
+                        <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
+                          {pct != null ? `${pct}%` : "—"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
+            {renderQuotaPopover()}
           </div>
         ) : (
           <div className={`obs-expanded-card ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown}>
@@ -1906,37 +2100,79 @@ export function App() {
           )}
 
           {/* ==================== PAGE 2: PROXIES (MOCKUP 2 1:1) ==================== */}
-          {page === "proxies" && (
-            <>
-              <div className="fc-page-head">
-                <h1 className="fc-page-title">{t("proxies.title")}</h1>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button className="fc-btn tonal sm" disabled={busy} onClick={() => void handleSmartClipboardImport()}>
-                    <IconCopy size={14} stroke={1.9} />
-                    <span>{t("import.clipboard")}</span>
-                  </button>
-                  {proxyTab === "relay" && (
-                    <button className="fc-btn tonal sm" disabled={testingDelays || !overview.core.running} onClick={handleTestAllDelays}>
-                      {testingDelays ? <IconLoader2 size={15} stroke={2.1} className="spin" /> : <IconBoltFilled size={15} />}
-                      <span>{testingDelays ? t("proxies.testing") : t("proxies.testAll")}</span>
+          {page === "proxies" && (() => {
+            const proxyCategories = [
+              {
+                id: "relay",
+                label: t("proxies.tabRelay", { n: overview.store.relayNodes.length }),
+                sub: overview.store.activeRelay || "未选择",
+                icon: IconWorld,
+              },
+              {
+                id: "exit",
+                label: t("proxies.tabExit", { n: overview.store.exitNodes.length }),
+                sub: overview.store.activeExit || "未选择",
+                icon: IconLock,
+              },
+              {
+                id: "fallback",
+                label: t("proxies.tabFallback", { n: starredRelays.length }),
+                sub: overview.store.fallbackEnabled ? "故障自动转移已开启" : "手动固定中转",
+                icon: IconStar,
+              },
+            ];
+            return (
+              <>
+                <div className="fc-page-head">
+                  <h1 className="fc-page-title">{t("proxies.title")}</h1>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button className="fc-btn tonal sm" disabled={busy} onClick={() => void handleSmartClipboardImport()}>
+                      <IconCopy size={14} stroke={1.9} />
+                      <span>{t("import.clipboard")}</span>
                     </button>
-                  )}
+                    {proxyTab === "relay" && (
+                      <button className="fc-btn tonal sm" disabled={testingDelays || !overview.core.running} onClick={handleTestAllDelays}>
+                        {testingDelays ? <IconLoader2 size={15} stroke={2.1} className="spin" /> : <IconBoltFilled size={15} />}
+                        <span>{testingDelays ? t("proxies.testing") : t("proxies.testAll")}</span>
+                      </button>
+                    )}
+                    {proxyTab === "exit" && (
+                      <button className="fc-btn filled sm" onClick={() => setProxyModal({ hop: "exit", initial: null })}>
+                        <IconPlus size={15} stroke={2.3} />
+                        <span>添加静态出口</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              <div className="fc-tabs">
-                <button className={`fc-tab ${proxyTab === "relay" ? "active" : ""}`} onClick={() => setProxyTab("relay")}>
-                  {t("proxies.tabRelay", { n: overview.store.relayNodes.length })}
-                </button>
-                <button className={`fc-tab ${proxyTab === "exit" ? "active" : ""}`} onClick={() => setProxyTab("exit")}>
-                  {t("proxies.tabExit", { n: overview.store.exitNodes.length })}
-                </button>
-                <button className={`fc-tab ${proxyTab === "fallback" ? "active" : ""}`} onClick={() => setProxyTab("fallback")}>
-                  {t("proxies.tabFallback", { n: starredRelays.length })}
-                </button>
-              </div>
+                <div className="dv-settings-ld">
+                  <nav className="dv-settings-nav" role="tablist" aria-label={t("proxies.title")}>
+                    {proxyCategories.map((cat) => {
+                      const CatIcon = cat.icon;
+                      const active = proxyTab === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`dv-settings-nav-item ${active ? "active" : ""}`}
+                          onClick={() => setProxyTab(cat.id)}
+                        >
+                          <span className="dv-settings-nav-icon">
+                            <CatIcon size={17} stroke={1.9} />
+                          </span>
+                          <span className="dv-settings-nav-text">
+                            <span className="dv-settings-nav-title">{cat.label}</span>
+                            <span className="dv-settings-nav-sub">{cat.sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </nav>
 
-              <div key={proxyTab} className="dv-sub-enter">
+                  <div className="dv-settings-detail wide">
+                    <div key={proxyTab} className="dv-sub-enter">
               {proxyTab === "relay" && (
                 <>
                   <div className="fc-filter-bar">
@@ -2096,20 +2332,16 @@ export function App() {
                       </button>
                     </div>
                   </div>
-
-                  <button className="fc-fab-square" onClick={() => setProxyModal({ hop: "exit", initial: null })} title="添加静态出口">
-                    <IconPlus size={24} stroke={2.3} />
-                  </button>
                 </div>
               )}
 
               {proxyTab === "fallback" && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                  <div className="fc-card" style={{ gap: 16 }}>
-                    <div className="fc-row-item">
+                  <div className="fc-list-group">
+                    <div className="fc-list-tile">
                       <div>
-                        <div className="fc-row-label">启用中转故障自动转移（Fallback）</div>
-                        <div className="fc-row-sub">当前中转节点超时或掉线时，自动切换至下方星标备选或历史可用节点，第二跳静态出口 IP 保持不变。</div>
+                        <div className="fc-tile-title">启用中转故障自动转移（Fallback）</div>
+                        <div className="fc-tile-sub">当前中转节点超时或掉线时，自动切换至下方星标备选或历史可用节点，第二跳静态出口 IP 保持不变。</div>
                       </div>
                       <button
                         className={`fc-switch ${overview.store.fallbackEnabled ? "on" : ""}`}
@@ -2119,10 +2351,10 @@ export function App() {
                       </button>
                     </div>
 
-                    <div style={{ borderTop: "1px solid var(--m3-outline-variant)", paddingTop: 14 }} className="fc-row-item">
+                    <div className="fc-list-tile">
                       <div>
-                        <div className="fc-row-label">断连自动刷新订阅并测速优选</div>
-                        <div className="fc-row-sub">连续换线仍无法连通时，自动拉取最新远程订阅、并发测速全部节点，并切入延迟最低的可达线路（10 分钟冷却）。</div>
+                        <div className="fc-tile-title">断连自动刷新订阅并测速优选</div>
+                        <div className="fc-tile-sub">连续换线仍无法连通时，自动拉取最新远程订阅、并发测速全部节点，并切入延迟最低的可达线路（10 分钟冷却）。</div>
                       </div>
                       <button
                         className={`fc-switch ${overview.store.autoRefreshOnFail ? "on" : ""}`}
@@ -2175,9 +2407,12 @@ export function App() {
                   )}
                 </div>
               )}
-              </div>
-            </>
-          )}
+                    </div>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
 
           {/* ==================== PAGE 2.5: AI CAGE (ANTIGRAVITY / CLAUDE / CODEX) ==================== */}
           {page === "ai-cage" && isAndroid && (() => {
@@ -2370,6 +2605,28 @@ export function App() {
             const hasLegacyRules = firewallRules.some((rule) =>
               /^HopWay-NetCage-(antigravity|claude-desktop|codex-desktop|devin-desktop|orca-desktop)-((Ext|LoopTcp|LoopUdp)-[0-9]+|pf)$/.test(rule.name));
 
+            const cageCategories = [
+              {
+                id: "apps",
+                label: "受保护应用",
+                sub: `${aiApps.length} 个应用 · ${gateVis.label}`,
+                icon: IconCpu,
+                badge: overview.gate.state === "open",
+              },
+              {
+                id: "env",
+                label: "终端与出口",
+                sub: `${overview.gate.state === "tripped" ? "BLOCKED" : pinnedDisplay} · :${overview.store.cagePort}`,
+                icon: IconTerminal2,
+              },
+              {
+                id: "verify",
+                label: "纯净度体检",
+                sub: "Claude · ChatGPT / Codex 专项复测",
+                icon: IconCompass,
+              },
+            ];
+
             return (
               <>
                 <div className="fc-page-head">
@@ -2390,10 +2647,43 @@ export function App() {
                   </div>
                 </div>
 
+                <div className="dv-settings-ld">
+                  <nav className="dv-settings-nav" role="tablist" aria-label="AI Cage">
+                    {cageCategories.map((cat) => {
+                      const CatIcon = cat.icon;
+                      const active = cageTab === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`dv-settings-nav-item ${active ? "active" : ""}`}
+                          onClick={() => setCageTab(cat.id)}
+                        >
+                          <span className="dv-settings-nav-icon">
+                            <CatIcon size={17} stroke={1.9} />
+                          </span>
+                          <span className="dv-settings-nav-text">
+                            <span className="dv-settings-nav-title">
+                              {cat.label}
+                              {cat.badge && <span className="fc-dot ok" style={{ width: 6, height: 6 }} />}
+                            </span>
+                            <span className="dv-settings-nav-sub">{cat.sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  <div className="dv-settings-detail ai-grid-detail">
+                    <div key={cageTab} className="dv-sub-enter">
+                {cageTab === "apps" && (
+                  <>
                 {hasLegacyRules && (
                   <div className="fc-card tonal" style={{ marginBottom: 16, padding: 16 }}>
                     <span>检测到旧版 AI Cage 的常驻拦截规则，直接打开应用时可能无法联网。</span>
-                    <button className="fc-btn outlined sm" disabled={busy}
+                    <button className="fc-btn tonal sm" disabled={busy}
                       onClick={() => changeFirewall("remove_legacy_ai_locks", {}, "旧版 AI Cage 规则已还原")}>
                       还原旧规则
                     </button>
@@ -2409,46 +2699,8 @@ export function App() {
                   </div>
                 )}
 
-                {/* Clean Environment Status Summary */}
-                <div className="fc-card tonal" style={{ padding: "16px 20px", marginBottom: 18, gap: 12 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <Flag code={exitFlagCode} />
-                      <span style={{ fontSize: 15, fontWeight: 700 }}>
-                        {t("cage.cleanExit")}<span className="mono">{overview.gate.state === "tripped" ? "BLOCKED" : pinnedDisplay}</span>
-                      </span>
-                      <span className={`fc-badge sm ${gateVis.cls}`}>{gateVis.label}</span>
-                    </div>
-                    <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>
-                      {t("cage.gateInfo", { port: overview.store.cagePort, count: overview.gate.activeConnections })}
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-                    <p className="m3-muted" style={{ margin: 0 }}>{t("cage.desc")}</p>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <button
-                        className="fc-btn tonal sm"
-                        disabled={busy || blocked}
-                        title={blocked ? gateVis.label : t("cage.openTerminal")}
-                        onClick={handleLaunchCagedTerminal}
-                      >
-                        <IconTerminal2 size={15} stroke={1.9} />
-                        <span>{t("cage.openTerminal")}</span>
-                      </button>
-                      <button
-                        className="fc-btn outlined sm"
-                        title={t("cage.copyCli")}
-                        onClick={handleCopyCliEnv}
-                      >
-                        <IconCopy size={14} stroke={1.9} />
-                        <span>{t("cage.copyCli")}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
                 {/* Unified AI Cage Cards (Built-in + User-Added Custom Apps) */}
-                <div className="fc-ai-grid" style={{ marginBottom: 20 }}>
+                <div className="fc-ai-grid">
                   {aiApps.map((app) => {
                     const isCustom = app.kind === "ai_custom" || app.kind === "custom";
                     const meta = AI_META[app.kind] || { tag: "AI", accent: "var(--m3-primary)", subtitle: "自定义受保护应用", desc: "", found: true, exeCount: 1 };
@@ -2556,37 +2808,82 @@ export function App() {
                     );
                   })}
                 </div>
+                  </>
+                )}
 
-                {/* Clean Environment Verification Strip */}
-                <div className="fc-section-label">干净环境一键复测（通过 Net Cage 隔离纯净浏览器）</div>
-                <div className="fc-profile-grid" style={{ marginBottom: 24 }}>
-                  <div className="fc-card" style={{ padding: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700 }}>Claude 出口与防泄露体检</div>
-                      <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)", marginTop: 2 }}>ip.net.coffee/claude/</div>
+                {cageTab === "env" && (
+                  <div className="fc-card tonal" style={{ padding: "18px 20px", gap: 14 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <Flag code={exitFlagCode} />
+                        <span style={{ fontSize: 15, fontWeight: 700 }}>
+                          {t("cage.cleanExit")}<span className="mono">{overview.gate.state === "tripped" ? "BLOCKED" : pinnedDisplay}</span>
+                        </span>
+                        <span className={`fc-badge sm ${gateVis.cls}`}>{gateVis.label}</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)" }}>
+                        {t("cage.gateInfo", { port: overview.store.cagePort, count: overview.gate.activeConnections })}
+                      </div>
                     </div>
-                    <button
-                      className="fc-btn tonal sm"
-                      disabled={busy}
-                      onClick={() => handleLaunchApp("clean-browser", "https://ip.net.coffee/claude/")}
-                    >
-                      <IconCompass size={15} stroke={1.85} />
-                      <span>立即复测</span>
-                    </button>
+                    <p className="m3-muted" style={{ margin: 0 }}>{t("cage.desc")}</p>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        className="fc-btn filled sm"
+                        disabled={busy || blocked}
+                        title={blocked ? gateVis.label : t("cage.openTerminal")}
+                        onClick={handleLaunchCagedTerminal}
+                      >
+                        <IconTerminal2 size={15} stroke={1.9} />
+                        <span>{t("cage.openTerminal")}</span>
+                      </button>
+                      <button
+                        className="fc-btn tonal sm"
+                        title={t("cage.copyCli")}
+                        onClick={handleCopyCliEnv}
+                      >
+                        <IconCopy size={14} stroke={1.9} />
+                        <span>{t("cage.copyCli")}</span>
+                      </button>
+                    </div>
                   </div>
-                  <div className="fc-card" style={{ padding: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700 }}>ChatGPT · Codex TCP/UDP/DNS 体检</div>
-                      <div className="mono" style={{ fontSize: 12, color: "var(--m3-on-surface-variant)", marginTop: 2 }}>ip.net.coffee/gpt/codex.html</div>
+                )}
+
+                {cageTab === "verify" && (
+                  <>
+                    <div className="fc-section-label">干净环境一键复测（通过 Net Cage 隔离纯净浏览器）</div>
+                    <div className="fc-list-group">
+                      <div className="fc-list-tile">
+                        <div style={{ minWidth: 0 }}>
+                          <div className="fc-tile-title">Claude 出口与防泄露体检</div>
+                          <div className="fc-tile-sub mono">ip.net.coffee/claude/</div>
+                        </div>
+                        <button
+                          className="fc-btn tonal sm"
+                          disabled={busy}
+                          onClick={() => handleLaunchApp("clean-browser", "https://ip.net.coffee/claude/")}
+                        >
+                          <IconCompass size={15} stroke={1.85} />
+                          <span>立即复测</span>
+                        </button>
+                      </div>
+                      <div className="fc-list-tile">
+                        <div style={{ minWidth: 0 }}>
+                          <div className="fc-tile-title">ChatGPT · Codex TCP/UDP/DNS 体检</div>
+                          <div className="fc-tile-sub mono">ip.net.coffee/gpt/codex.html</div>
+                        </div>
+                        <button
+                          className="fc-btn tonal sm"
+                          disabled={busy}
+                          onClick={() => handleLaunchApp("clean-browser", "https://ip.net.coffee/gpt/codex.html")}
+                        >
+                          <IconCompass size={15} stroke={1.85} />
+                          <span>立即复测</span>
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      className="fc-btn tonal sm"
-                      disabled={busy}
-                      onClick={() => handleLaunchApp("clean-browser", "https://ip.net.coffee/gpt/codex.html")}
-                    >
-                      <IconCompass size={15} stroke={1.85} />
-                      <span>立即复测</span>
-                    </button>
+                  </>
+                )}
+                    </div>
                   </div>
                 </div>
               </>
@@ -2722,15 +3019,32 @@ export function App() {
               );
             };
 
+            const profilesCategories = [
+              {
+                id: "relay",
+                label: "第一跳 · 中转订阅",
+                sub: `${overview.store.relaySubscriptions.length} 个订阅 · ${overview.store.relayNodes.length} 节点`,
+                icon: IconWorld,
+              },
+              {
+                id: "exit",
+                label: "第二跳 · 静态出口",
+                sub: `${overview.store.exitSubscriptions.length} 订阅 · ${overview.store.exitNodes.length} 出口`,
+                icon: IconLock,
+              },
+              {
+                id: "import",
+                label: "导入与迁移",
+                sub: "剪贴板 · .dat 种子 · Clash Verge",
+                icon: IconFolderOpen,
+              },
+            ];
+
             return (
               <>
                 <div className="fc-page-head">
                   <h1 className="fc-page-title">{t("profiles.title")}</h1>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <button className="fc-btn tonal sm" disabled={busy} onClick={() => void handleSmartClipboardImport()}>
-                      <IconCopy size={14} stroke={1.9} />
-                      <span>{t("import.clipboard")}</span>
-                    </button>
                     {hasUrlSub && (
                       <button
                         className="fc-btn tonal sm"
@@ -2756,14 +3070,6 @@ export function App() {
                       style={{ display: "none" }}
                       onChange={handleImportSeedFile}
                     />
-                    <button className="fc-btn outlined sm" disabled={busy} onClick={() => seedFileRef.current?.click()}>
-                      导入种子 (.dat)
-                    </button>
-                    {overview.vergeImportAvailable && (
-                      <button className="fc-btn outlined sm" disabled={busy} onClick={() => native && runAction(() => invoke("import_from_clash_verge"), "已从 Clash Verge 导入配置")}>
-                        Clash Verge 导入
-                      </button>
-                    )}
                     <button className="fc-btn filled sm" onClick={() => setAddProfileMenu(true)}>
                       <IconPlus size={15} stroke={2.3} />
                       <span>添加配置</span>
@@ -2771,56 +3077,139 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="fc-section-label">第一跳 · 中转订阅（URL / 本地文件 / 剪贴板，支持定时刷新）</div>
-                {overview.store.relaySubscriptions.length === 0 ? (
-                  <div className="fc-card tonal" style={{ padding: 20, marginBottom: 18 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700 }}>尚未添加中转订阅</div>
-                    <p className="m3-muted">支持像 FlClash 一样从 URL 订阅、本地 YAML 文件或剪贴板导入机场节点。</p>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button className="fc-btn filled sm" onClick={() => setSubModal({ hop: "relay", initial: null, initialMode: "url" })}>从 URL 导入</button>
-                      <button className="fc-btn outlined sm" onClick={() => setSubModal({ hop: "relay", initial: null, initialMode: "file" })}>本地文件导入</button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="fc-profile-grid" style={{ marginBottom: 20 }}>
-                    {overview.store.relaySubscriptions.map((sub) => renderSubCard(sub, "relay"))}
-                  </div>
-                )}
+                <div className="dv-settings-ld">
+                  <nav className="dv-settings-nav" role="tablist" aria-label={t("profiles.title")}>
+                    {profilesCategories.map((cat) => {
+                      const CatIcon = cat.icon;
+                      const active = profilesTab === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`dv-settings-nav-item ${active ? "active" : ""}`}
+                          onClick={() => setProfilesTab(cat.id)}
+                        >
+                          <span className="dv-settings-nav-icon">
+                            <CatIcon size={17} stroke={1.9} />
+                          </span>
+                          <span className="dv-settings-nav-text">
+                            <span className="dv-settings-nav-title">{cat.label}</span>
+                            <span className="dv-settings-nav-sub">{cat.sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </nav>
 
-                <div className="fc-section-label">第二跳 · 静态出口与出口订阅（如 LinkStatic，可随时更换）</div>
-                {overview.store.exitSubscriptions.length > 0 && (
-                  <div className="fc-profile-grid" style={{ marginBottom: 14 }}>
-                    {overview.store.exitSubscriptions.map((sub) => renderSubCard(sub, "exit"))}
-                  </div>
-                )}
-
-                <div className="fc-list-group" style={{ marginBottom: 78 }}>
-                  {overview.store.exitNodes.filter((n) => n.sourceKind === "custom").map((node) => (
-                    <div key={node.refKey} className="fc-list-tile">
-                      <div className="fc-tile-left">
-                        <div className="fc-tile-icon" style={{ color: "var(--m3-ok)" }}><IconLock size={20} stroke={1.8} /></div>
-                        <div>
-                          <div className="fc-tile-title">{node.name}</div>
-                          <div className="fc-tile-sub mono">{node.protocol.toUpperCase()} · {node.hostHint} · DPAPI 已加密</div>
+                  <div className="dv-settings-detail">
+                    <div key={profilesTab} className="dv-sub-enter">
+                {profilesTab === "relay" && (
+                  <>
+                    <div className="fc-section-label">第一跳 · 中转订阅（URL / 本地文件 / 剪贴板，支持定时刷新）</div>
+                    {overview.store.relaySubscriptions.length === 0 ? (
+                      <div className="fc-card tonal" style={{ padding: 20 }}>
+                        <div style={{ fontSize: 14, fontWeight: 700 }}>尚未添加中转订阅</div>
+                        <p className="m3-muted">支持像 FlClash 一样从 URL 订阅、本地 YAML 文件或剪贴板导入机场节点。</p>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button className="fc-btn filled sm" onClick={() => setSubModal({ hop: "relay", initial: null, initialMode: "url" })}>从 URL 导入</button>
+                          <button className="fc-btn tonal sm" onClick={() => setSubModal({ hop: "relay", initial: null, initialMode: "file" })}>本地文件导入</button>
                         </div>
                       </div>
-                      <div style={{ display: "flex", gap: 8 }}>
-                        <button className="fc-btn outlined sm" onClick={() => setProxyModal({ hop: "exit", initial: node })}>编辑</button>
-                        <button className="fc-icon-btn" title="删除" onClick={() => native && runAction(() => invoke("delete_custom_proxy", { hop: "exit", id: node.sourceId }), "已删除静态出口")}><IconTrash size={16} stroke={1.85} /></button>
+                    ) : (
+                      <div className="fc-profile-grid">
+                        {overview.store.relaySubscriptions.map((sub) => renderSubCard(sub, "relay"))}
                       </div>
-                    </div>
-                  ))}
+                    )}
+                  </>
+                )}
 
-                  {overview.store.exitNodes.length === 0 && (
-                    <div className="fc-list-tile" style={{ color: "var(--m3-on-surface-variant)" }}>
-                      尚未添加静态出口节点，请点击右下角「+」添加 LinkStatic SOCKS5 或出口订阅。
+                {profilesTab === "exit" && (
+                  <>
+                    <div className="fc-section-label">第二跳 · 静态出口与出口订阅（如 LinkStatic，可随时更换）</div>
+                    {overview.store.exitSubscriptions.length > 0 && (
+                      <div className="fc-profile-grid" style={{ marginBottom: 14 }}>
+                        {overview.store.exitSubscriptions.map((sub) => renderSubCard(sub, "exit"))}
+                      </div>
+                    )}
+
+                    <div className="fc-list-group">
+                      {overview.store.exitNodes.filter((n) => n.sourceKind === "custom").map((node) => (
+                        <div key={node.refKey} className="fc-list-tile">
+                          <div className="fc-tile-left">
+                            <div className="fc-tile-icon" style={{ color: "var(--m3-ok)" }}><IconLock size={20} stroke={1.8} /></div>
+                            <div>
+                              <div className="fc-tile-title">{node.name}</div>
+                              <div className="fc-tile-sub mono">{node.protocol.toUpperCase()} · {node.hostHint} · DPAPI 已加密</div>
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <button className="fc-btn tonal sm" onClick={() => setProxyModal({ hop: "exit", initial: node })}>编辑</button>
+                            <button className="fc-icon-btn" title="删除" onClick={() => native && runAction(() => invoke("delete_custom_proxy", { hop: "exit", id: node.sourceId }), "已删除静态出口")}><IconTrash size={16} stroke={1.85} /></button>
+                          </div>
+                        </div>
+                      ))}
+
+                      {overview.store.exitNodes.length === 0 && (
+                        <div className="fc-list-tile" style={{ color: "var(--m3-on-surface-variant)" }}>
+                          尚未添加静态出口节点，请点击右上角「添加配置」添加 LinkStatic SOCKS5 或出口订阅。
+                        </div>
+                      )}
                     </div>
-                  )}
+                  </>
+                )}
+
+                {profilesTab === "import" && (
+                  <>
+                    <div className="fc-section-label">快速导入与配置迁移</div>
+                    <div className="fc-list-group">
+                      <div className="fc-list-tile">
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconCopy size={19} stroke={1.85} /></div>
+                          <div>
+                            <div className="fc-tile-title">{t("import.clipboard")}</div>
+                            <div className="fc-tile-sub">自动识别订阅链接、节点 URI 或 ip:port:user:pass 静态出口</div>
+                          </div>
+                        </div>
+                        <button className="fc-btn tonal sm" disabled={busy} onClick={() => void handleSmartClipboardImport()}>
+                          立即导入
+                        </button>
+                      </div>
+
+                      <div className="fc-list-tile">
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconFolderOpen size={19} stroke={1.85} /></div>
+                          <div>
+                            <div className="fc-tile-title">导入加密种子文件 (.dat)</div>
+                            <div className="fc-tile-sub">从导出的配置种子恢复订阅与静态出口信息</div>
+                          </div>
+                        </div>
+                        <button className="fc-btn tonal sm" disabled={busy} onClick={() => seedFileRef.current?.click()}>
+                          选择文件
+                        </button>
+                      </div>
+
+                      {overview.vergeImportAvailable && (
+                        <div className="fc-list-tile">
+                          <div className="fc-tile-left">
+                            <div className="fc-tile-icon"><IconArrowsShuffle size={19} stroke={1.85} /></div>
+                            <div>
+                              <div className="fc-tile-title">从 Clash Verge 迁移</div>
+                              <div className="fc-tile-sub">检测并导入本机 Clash Verge 中的订阅配置</div>
+                            </div>
+                          </div>
+                          <button className="fc-btn tonal sm" disabled={busy} onClick={() => native && runAction(() => invoke("import_from_clash_verge"), "已从 Clash Verge 导入配置")}>
+                            一键迁移
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+                    </div>
+                  </div>
                 </div>
-
-                <button className="fc-fab-square primary" onClick={() => setAddProfileMenu(true)} title="添加订阅或静态出口">
-                  <IconPlus size={24} stroke={2.3} />
-                </button>
               </>
             );
           })()}
@@ -2876,31 +3265,67 @@ export function App() {
               }
             };
 
+            const logsCategories = [
+              {
+                id: "logs",
+                label: t("logs.tabLogs"),
+                sub: `${logsSnap.entries.length} 条 · ${pct}% 容量`,
+                icon: IconFileText,
+              },
+              {
+                id: "connections",
+                label: t("logs.tabConnections"),
+                sub: `${(connSnap.connections || []).length} 条活跃连接`,
+                icon: IconArrowsShuffle,
+              },
+              {
+                id: "diagnostics",
+                label: t("logs.tabDiagnostics"),
+                sub: "出口纯度 · 分流模拟",
+                icon: IconShieldCheck,
+              },
+              {
+                id: "failover",
+                label: t("logs.tabFailover"),
+                sub: "切线与自动恢复记录",
+                icon: IconBoltFilled,
+              },
+            ];
+
             return (
               <>
-                <div className="fc-page-head" style={{ flexWrap: "wrap", gap: 12 }}>
+                <div className="fc-page-head">
                   <h1 className="fc-page-title">{t("logs.title")}</h1>
-                  <div className="fc-settings-tabs" role="tablist">
-                    {[
-                      ["logs", t("logs.tabLogs")],
-                      ["connections", t("logs.tabConnections")],
-                      ["diagnostics", t("logs.tabDiagnostics")],
-                      ["failover", t("logs.tabFailover")],
-                    ].map(([id, label]) => (
-                      <button
-                        key={id}
-                        role="tab"
-                        aria-selected={logsSubTab === id}
-                        className={`fc-settings-tab ${logsSubTab === id ? "active" : ""}`}
-                        onClick={() => setLogsSubTab(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
 
-                <div key={logsSubTab} className="dv-sub-enter">
+                <div className="dv-settings-ld">
+                  <nav className="dv-settings-nav" role="tablist" aria-label={t("logs.title")}>
+                    {logsCategories.map((cat) => {
+                      const CatIcon = cat.icon;
+                      const active = logsSubTab === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`dv-settings-nav-item ${active ? "active" : ""}`}
+                          onClick={() => setLogsSubTab(cat.id)}
+                        >
+                          <span className="dv-settings-nav-icon">
+                            <CatIcon size={17} stroke={1.9} />
+                          </span>
+                          <span className="dv-settings-nav-text">
+                            <span className="dv-settings-nav-title">{cat.label}</span>
+                            <span className="dv-settings-nav-sub">{cat.sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  <div className="dv-settings-detail wide">
+                    <div key={logsSubTab} className="dv-sub-enter">
                 {/* SUBTAB 1: RUNTIME LOGS */}
                 {logsSubTab === "logs" && (
                   <>
@@ -2909,12 +3334,12 @@ export function App() {
                         <IconRefresh size={15} stroke={1.9} />
                         <span>{t("logs.refresh")}</span>
                       </button>
-                      <button className="fc-btn outlined sm" onClick={() => void handleCopyLogs()} disabled={visibleLogs.length === 0}>
+                      <button className="fc-btn tonal sm" onClick={() => void handleCopyLogs()} disabled={visibleLogs.length === 0}>
                         <IconCopy size={15} stroke={1.9} />
                         <span>{t("logs.copy")}</span>
                       </button>
                       {native && (
-                        <button className="fc-btn outlined sm" onClick={() => invoke("open_logs_folder").catch((e) => showToast(String(e)))}>
+                        <button className="fc-btn tonal sm" onClick={() => invoke("open_logs_folder").catch((e) => showToast(String(e)))}>
                           <IconFolderOpen size={15} stroke={1.9} />
                           <span>{t("logs.openDir")}</span>
                         </button>
@@ -3121,12 +3546,12 @@ export function App() {
                                 {c.routeKind !== "direct" && (
                                   <div className="dv-conn-actions">
                                     {c.process && (
-                                      <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("process", c.process)}>
+                                      <button className="fc-btn tonal sm" disabled={busy} onClick={() => void doBypass("process", c.process)}>
                                         {t("conn.bypassProcess")}
                                       </button>
                                     )}
                                     {c.host && !/^\d+\.\d+\.\d+\.\d+$/.test(c.host) && (
-                                      <button className="fc-btn outlined sm" disabled={busy} onClick={() => void doBypass("domain", c.host)}>
+                                      <button className="fc-btn tonal sm" disabled={busy} onClick={() => void doBypass("domain", c.host)}>
                                         {t("conn.bypassDomain")}
                                       </button>
                                     )}
@@ -3372,7 +3797,7 @@ export function App() {
                           <IconRefresh size={14} stroke={1.9} />
                         </button>
                         <button
-                          className="fc-btn outlined sm"
+                          className="fc-btn tonal sm"
                           disabled={failoverEvents.length === 0}
                           onClick={async () => {
                             if (native) {
@@ -3412,6 +3837,8 @@ export function App() {
                     </div>
                   </>
                 )}
+                    </div>
+                  </div>
                 </div>
               </>
             );

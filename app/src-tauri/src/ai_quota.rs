@@ -205,8 +205,13 @@ struct CodexStats {
 
 fn parse_rate_limits_value(rl: &Value) -> Vec<QuotaWindow> {
     let mut windows = Vec::new();
-    for (key, label) in [("primary", "5-hour Window"), ("secondary", "Weekly Window")] {
+    for (key, default_label) in [("primary", "5-hour Window"), ("secondary", "Weekly Window")] {
         let Some(w) = rl.get(key).filter(|v| v.is_object()) else { continue };
+        let label = match w.get("window_minutes").and_then(Value::as_i64) {
+            Some(m) if m >= 7200 => "Weekly Window",
+            Some(m) if m <= 600 => "5-hour Window",
+            _ => default_label,
+        };
         let used = w
             .get("used_percent")
             .and_then(|v| v.as_f64())
@@ -436,6 +441,38 @@ pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaWindow> {
     windows
 }
 
+fn resolve_agy_binary() -> PathBuf {
+    if let Some(path_os) = std::env::var_os("PATH") {
+        let names: &[&str] = if cfg!(windows) {
+            &["agy.exe", "agy.cmd", "agy"]
+        } else {
+            &["agy"]
+        };
+        for dir in std::env::split_paths(&path_os) {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(local);
+        for rel in [
+            "Microsoft\\WinGet\\Links\\agy.exe",
+            "Programs\\Antigravity\\bin\\agy.exe",
+        ] {
+            let candidate = base.join(rel);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from("agy")
+}
+
 fn collect_antigravity(proxy_url: Option<&str>, allow_remote: bool) -> ProviderQuota {
     let mut conv_count = 0u64;
     if let Some(home) = user_home_dir() {
@@ -461,7 +498,7 @@ fn collect_antigravity(proxy_url: Option<&str>, allow_remote: bool) -> ProviderQ
         };
     }
 
-    let mut cmd = Command::new("agy");
+    let mut cmd = Command::new(resolve_agy_binary());
     cmd.arg("usage");
     if let Some(p) = proxy_url.filter(|s| !s.is_empty()) {
         cmd.env("HTTP_PROXY", p)
