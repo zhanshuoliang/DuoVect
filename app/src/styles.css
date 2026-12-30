@@ -6063,6 +6063,171 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   }
 }
 
+/* ===== Expanded Floating Widget: Borderless M3 Tonal Redesign ===== */
+.obs-expanded-card {
+  width: 348px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  gap: 12px;
+  border: 0 !important;
+  background: rgba(17, 23, 22, 0.96);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+}
+[data-theme="light"] .obs-expanded-card {
+  background: rgba(250, 252, 251, 0.97);
+  border: 0 !important;
+  box-shadow: 0 16px 36px rgba(15, 23, 20, 0.14);
+}
+.obs-expanded-card.tripped {
+  border: 0 !important;
+  box-shadow: 0 16px 36px rgba(244, 63, 94, 0.24);
+}
+.obs-copy-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.5;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+.obs-exp-ip:hover .obs-copy-icon {
+  opacity: 0.9;
+}
+.obs-copy-icon.copied {
+  opacity: 1;
+  color: #2ee59d;
+}
+[data-theme="light"] .obs-copy-icon.copied {
+  color: #0b7a54;
+}
+.obs-expanded-card .obs-flag-circle,
+.obs-expanded-card .obs-flag-circle.exit,
+.obs-expanded-card .obs-flag-circle.sm {
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.obs-expanded-card .obs-exp-route {
+  border: 0 !important;
+  border-radius: 14px;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] .obs-expanded-card .obs-exp-route {
+  background: rgba(15, 23, 20, 0.045);
+}
+.obs-expanded-card .obs-quick-bar {
+  gap: 8px;
+}
+.obs-expanded-card .obs-seg-mode {
+  border: 0 !important;
+  border-radius: 12px;
+  padding: 3px;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] .obs-expanded-card .obs-seg-mode {
+  background: rgba(15, 23, 20, 0.045);
+}
+.obs-expanded-card .obs-seg-mode button {
+  border: 0 !important;
+  border-radius: 9px;
+  height: 28px;
+  background: transparent;
+}
+.obs-expanded-card .obs-seg-mode button.active {
+  border: 0 !important;
+  background: rgba(46, 229, 157, 0.18);
+  color: #2ee59d;
+}
+[data-theme="light"] .obs-expanded-card .obs-seg-mode button.active {
+  background: rgba(11, 122, 84, 0.12);
+  color: #0b7a54;
+}
+.obs-expanded-card .obs-tun-pill {
+  border: 0 !important;
+  border-radius: 12px;
+  height: 34px;
+  background: rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] .obs-expanded-card .obs-tun-pill {
+  background: rgba(15, 23, 20, 0.05);
+}
+.obs-expanded-card .obs-tun-pill.on {
+  border: 0 !important;
+  background: rgba(46, 229, 157, 0.18);
+  color: #2ee59d;
+}
+[data-theme="light"] .obs-expanded-card .obs-tun-pill.on {
+  background: rgba(11, 122, 84, 0.12);
+  color: #0b7a54;
+}
+.obs-expanded-card .obs-pwr-pill {
+  border: 0 !important;
+  border-radius: 12px;
+  height: 34px;
+}
+.obs-expanded-card .obs-pwr-pill.stop {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fb7185;
+}
+[data-theme="light"] .obs-expanded-card .obs-pwr-pill.stop {
+  background: rgba(225, 29, 72, 0.1);
+  color: #be123c;
+}
+.obs-expanded-card .obs-pwr-pill.start {
+  background: rgba(46, 229, 157, 0.18);
+  color: #2ee59d;
+}
+[data-theme="light"] .obs-expanded-card .obs-pwr-pill.start {
+  background: rgba(11, 122, 84, 0.12);
+  color: #0b7a54;
+}
+.obs-expanded-card .obs-exp-foot {
+  border-top: 0 !important;
+  padding-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.obs-dock-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(238, 243, 248, 0.56);
+}
+[data-theme="light"] .obs-dock-label {
+  color: rgba(18, 26, 22, 0.56);
+}
+.obs-expanded-card .obs-dock-mini {
+  border: 0 !important;
+  border-radius: 12px;
+  padding: 3px;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.06);
+  display: inline-flex;
+  align-items: center;
+}
+[data-theme="light"] .obs-expanded-card .obs-dock-mini {
+  background: rgba(15, 23, 20, 0.045);
+}
+.obs-expanded-card .obs-dock-mini button {
+  border: 0 !important;
+  border-radius: 9px;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.obs-expanded-card .obs-dock-mini button.active {
+  background: rgba(46, 229, 157, 0.2) !important;
+  color: #2ee59d !important;
+}
+[data-theme="light"] .obs-expanded-card .obs-dock-mini button.active {
+  background: rgba(11, 122, 84, 0.14) !important;
+  color: #0b7a54 !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dv-stage-enter,
   .dv-sub-enter,

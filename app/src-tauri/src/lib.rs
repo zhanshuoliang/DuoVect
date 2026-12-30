@@ -2626,7 +2626,7 @@ fn hide_widget(app: tauri::AppHandle) {
 }
 fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool, hover_card: bool) -> (f64, f64) {
     if expanded {
-        (376.0, 316.0)
+        (368.0, 268.0)
     } else {
         match dock {
             "peek" => if peek_open {

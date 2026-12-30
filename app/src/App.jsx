@@ -1761,7 +1761,7 @@ export function App() {
                 {activeDelay > 0 && <span className="mono obs-exp-meta">{activeDelay}ms</span>}
                 {liveSpeedShort && <span className="mono obs-exp-speed">↓{liveSpeedShort}</span>}
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <button className="obs-text-btn no-drag" onClick={() => native && invoke("probe_now")} title={t("widget.probe")}>{t("widget.probe")}</button>
                 <button className="obs-text-btn no-drag" onClick={() => native && invoke("show_main")} title={t("widget.main")}>{t("widget.main")}</button>
                 <button className="obs-text-btn no-drag" onClick={handleToggleWidgetExpanded} title={t("widget.collapse")}>{t("widget.collapse")}</button>
@@ -1774,13 +1774,18 @@ export function App() {
                   className={`mono obs-exp-ip no-drag ${isTripped ? "err" : ""}`}
                   style={{ cursor: isTripped ? "default" : "pointer", display: "inline-flex", alignItems: "center", gap: 7 }}
                   onClick={() => !isTripped && handleCopyWidgetIp(pinnedDisplay)}
+                  title={!isTripped ? (widgetIpCopied ? t("widget.copied") : t("widget.copyIp")) : undefined}
                 >
                   <span>{isTripped ? "BLOCKED" : pinnedDisplay}</span>
                   {!isTripped && pinnedDisplay !== "未锁定" && pinnedDisplay !== t("widget.unlocked") && (
-                    <span className="obs-copy-badge">{widgetIpCopied ? t("widget.copied") : t("widget.copyIp")}</span>
+                    <span className={`obs-copy-icon ${widgetIpCopied ? "copied" : ""}`}>
+                      {widgetIpCopied ? <IconCheck size={13} stroke={2.4} /> : <IconCopy size={13} stroke={1.9} />}
+                    </span>
                   )}
                 </div>
-                <div className="obs-exp-exit-sub">{overview.store.activeExitName || t("widget.noExit")}</div>
+                <div className="obs-exp-exit-sub">
+                  {overview.store.activeExitName || t("widget.noExit")} · <span className="mono">{h1Code} → {isTripped ? "CUT" : h2Code}</span>
+                </div>
               </div>
               {isTripped ? (
                 <button className="obs-recover-btn no-drag" disabled={widgetRecovering} onClick={() => void handleQuickRecover()}>
@@ -1793,16 +1798,13 @@ export function App() {
               )}
             </div>
 
-            <div className="dv-exp-rail">
-              <span className="dv-rail-node mono">Local</span>
-              <span className={`dv-rail-track ${overview.core.running ? "alive" : ""}`}>
-                {overview.core.running && <span className="dv-rail-packet" />}
-              </span>
-              <span className="dv-hop-pill sm h1">{h1Code}</span>
-              <span className={`dv-rail-track exit ${isTripped ? "err" : overview.core.running && isOpen ? "alive" : ""}`}>
-                {overview.core.running && isOpen && !isTripped && <span className="dv-rail-packet ok" />}
-              </span>
-              <span className={`dv-hop-pill sm h2 ${isTripped ? "err" : ""}`}>{isTripped ? "CUT" : h2Code}</span>
+            <div className="obs-exp-route no-drag">
+              <span className="hw-hop-tag h1">H1</span>
+              <span className="obs-flag-circle sm hop1"><Flag code={activeRelayNode?.region} /></span>
+              <select value={overview.store.activeRelay || ""} onChange={(e) => handleSelectRelay(e.target.value)}>
+                {overview.store.relayNodes.length === 0 && <option value="">{t("widget.noRelay")}</option>}
+                {overview.store.relayNodes.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
+              </select>
             </div>
 
             <div className="obs-quick-bar no-drag">
@@ -1845,30 +1847,8 @@ export function App() {
               </button>
             </div>
 
-            <div className="obs-exp-route no-drag">
-              <span className="hw-hop-tag h1">H1</span>
-              <span className="obs-flag-circle sm hop1"><Flag code={activeRelayNode?.region} /></span>
-              <select value={overview.store.activeRelay || ""} onChange={(e) => handleSelectRelay(e.target.value)}>
-                {overview.store.relayNodes.length === 0 && <option value="">{t("widget.noRelay")}</option>}
-                {overview.store.relayNodes.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
-              </select>
-            </div>
-
             <div className="obs-exp-foot">
-              <div style={{ display: "flex", alignItems: "center", gap: 4 }} className="no-drag">
-                {aiDots.map((d) => (
-                  <button
-                    key={d.id}
-                    className={`obs-ai-chip ${d.lit ? "lit" : ""}`}
-                    disabled={busy || !isOpen}
-                    title={isOpen ? `AI Cage · ${d.label}` : gateVis.label}
-                    onClick={() => handleLaunchApp(d.id)}
-                  >
-                    <span className="obs-chip-dot" />
-                    <span>{d.tag}</span>
-                  </button>
-                ))}
-              </div>
+              <span className="obs-dock-label">停靠</span>
               <div className="obs-dock-mini no-drag">
                 {[
                   ["peek", t("widget.dockPeek")],
