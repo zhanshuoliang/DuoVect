@@ -234,6 +234,39 @@ pub(crate) fn region_from_node_name(name: &str) -> Option<String> {
 }
 
 fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(h) = std::env::var("DUOVECT_USER_HOME") {
+            let trimmed = h.trim();
+            if !trimmed.is_empty() {
+                return Ok(PathBuf::from(trimmed).join("Library/Application Support/com.kuaige.hopway"));
+            }
+        }
+        let p = app.path().app_data_dir().map_err(|_| "无法定位 DuoVect 数据目录")?;
+        if p.starts_with("/var/root/") {
+            let console_user = std::env::var("SUDO_USER")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty() && s != "root")
+                .or_else(|| {
+                    std::process::Command::new("/usr/bin/stat")
+                        .args(["-f", "%Su", "/dev/console"])
+                        .output()
+                        .ok()
+                        .and_then(|o| String::from_utf8(o.stdout).ok())
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty() && s != "root")
+                });
+            if let Some(user) = console_user {
+                let candidate = PathBuf::from("/Users").join(user).join("Library/Application Support");
+                if candidate.is_dir() {
+                    return Ok(candidate.join("com.kuaige.hopway"));
+                }
+            }
+        }
+        return Ok(p);
+    }
+    #[cfg(not(target_os = "macos"))]
     app.path().app_data_dir().map_err(|_| "无法定位 DuoVect 数据目录".into())
 }
 
@@ -2615,28 +2648,38 @@ fn show_widget(app: tauri::AppHandle) {
         let _ = &app;
     }
 }
+fn hide_quota_pop(app: &tauri::AppHandle) {
+    #[cfg(not(target_os = "android"))]
+    if let Some(pop) = app.get_webview_window("quota_pop") {
+        let _ = pop.hide();
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+    }
+}
+
 #[tauri::command]
 fn hide_widget(app: tauri::AppHandle) {
     #[cfg(not(target_os = "android"))]
-    if let Some(w) = app.get_webview_window("widget") { let _ = w.hide(); }
+    {
+        hide_quota_pop(&app);
+        if let Some(w) = app.get_webview_window("widget") { let _ = w.hide(); }
+    }
     #[cfg(target_os = "android")]
     {
         let _ = &app;
     }
 }
-fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool, hover_card: bool) -> (f64, f64) {
+fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool, _hover_card: bool) -> (f64, f64) {
     if expanded {
         (368.0, 268.0)
     } else {
         match dock {
-            "peek" => if peek_open {
-                if hover_card { (308.0, 348.0) } else { (74.0, 348.0) }
-            } else {
-                (14.0, 92.0)
-            },
-            "right" | "left" => if hover_card { (308.0, 348.0) } else { (74.0, 348.0) },
-            "top" => if hover_card { (380.0, 268.0) } else { (380.0, 58.0) },
-            _ => if hover_card { (380.0, 268.0) } else { (380.0, 58.0) },
+            "peek" => if peek_open { (74.0, 348.0) } else { (14.0, 92.0) },
+            "right" | "left" => (74.0, 348.0),
+            "top" => (380.0, 58.0),
+            _ => (380.0, 58.0),
         }
     }
 }
@@ -2844,6 +2887,7 @@ fn get_widget_dock(state: State<'_, WidgetDockState>) -> WidgetDockInfo {
 
 #[tauri::command]
 fn set_widget_dock(app: tauri::AppHandle, dock: String) {
+    hide_quota_pop(&app);
     let valid = match dock.as_str() {
         "top" | "right" | "left" | "peek" => dock.as_str(),
         _ => "float",
@@ -2860,19 +2904,75 @@ fn set_widget_peek_open(app: tauri::AppHandle, state: State<'_, WidgetDockState>
     if dock != "peek" || expanded || cur_open == open {
         return;
     }
+    if !open {
+        hide_quota_pop(&app);
+    }
     apply_widget_geometry(&app, "peek", false, false, open, false);
 }
 
 #[tauri::command]
-fn set_widget_quota_hover(app: tauri::AppHandle, state: State<'_, WidgetDockState>, open: bool) {
-    let (dock, expanded, peek_open, cur_hover) = {
-        let g = state.0.lock().unwrap();
-        (g.dock.clone(), g.expanded, g.peek_open, g.hover_card)
-    };
-    if expanded || (dock == "peek" && !peek_open) || cur_hover == open {
+fn set_widget_quota_pop(
+    app: tauri::AppHandle,
+    state: State<'_, WidgetDockState>,
+    payload: Option<serde_json::Value>,
+) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, state, payload);
         return;
     }
-    apply_widget_geometry(&app, &dock, false, false, peek_open, open);
+    #[cfg(not(target_os = "android"))]
+    {
+        let Some(val) = payload else {
+            hide_quota_pop(&app);
+            return;
+        };
+        let (dock, expanded, peek_open) = {
+            let g = state.0.lock().unwrap();
+            (g.dock.clone(), g.expanded, g.peek_open)
+        };
+        if expanded || (dock == "peek" && !peek_open) {
+            hide_quota_pop(&app);
+            return;
+        }
+        let Some(w) = app.get_webview_window("widget") else { return };
+        let Some(pop) = app.get_webview_window("quota_pop") else { return };
+        let _ = pop.emit("hopway:quota-pop", val);
+
+        let scale = w.scale_factor().unwrap_or(1.0);
+        let gap = (8.0 * scale).round() as i32;
+        let pop_size = pop.outer_size().ok();
+        let pop_w = pop_size.map(|s| s.width as i32).unwrap_or((236.0 * scale).round() as i32);
+        let pop_h = pop_size.map(|s| s.height as i32).unwrap_or((236.0 * scale).round() as i32);
+        let Ok(w_pos) = w.outer_position() else { return };
+        let Ok(w_size) = w.outer_size() else { return };
+        let w_w = w_size.width as i32;
+        let w_h = w_size.height as i32;
+
+        let (mut px, mut py) = match dock.as_str() {
+            "right" | "peek" => (w_pos.x - pop_w - gap, w_pos.y + w_h - pop_h),
+            "left" => (w_pos.x + w_w + gap, w_pos.y + w_h - pop_h),
+            _ => (w_pos.x + w_w - pop_w, w_pos.y + w_h + gap),
+        };
+
+        if let Some(mon) = w.current_monitor().ok().flatten().or_else(|| app.primary_monitor().ok().flatten()) {
+            let work = mon.work_area();
+            let left = work.position.x;
+            let top = work.position.y;
+            let right = left + work.size.width as i32;
+            let bottom = top + work.size.height as i32;
+            if dock != "right" && dock != "peek" && dock != "left" && w_pos.y + w_h + gap + pop_h > bottom {
+                py = w_pos.y - pop_h - gap;
+            }
+            px = px.clamp(left, (right - pop_w).max(left));
+            py = py.clamp(top, (bottom - pop_h).max(top));
+        }
+
+        let _ = pop.set_position(tauri::PhysicalPosition::new(px, py));
+        if !pop.is_visible().unwrap_or(false) {
+            let _ = pop.show();
+        }
+    }
 }
 
 #[tauri::command]
@@ -2940,6 +3040,7 @@ async fn snap_widget_after_drag(app: tauri::AppHandle) {
 
 #[tauri::command]
 fn set_widget_expanded(app: tauri::AppHandle, state: State<'_, WidgetDockState>, expanded: bool) {
+    hide_quota_pop(&app);
     let dock = state.0.lock().unwrap().dock.clone();
     apply_widget_geometry(&app, &dock, expanded, false, false, false);
 }
@@ -2969,7 +3070,13 @@ fn spawn_elevated_self() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let exe_escaped = exe.to_string_lossy().replace('\'', "'\\''");
-        let sh = format!("'{exe_escaped}' --no-auto-elevate >/dev/null 2>&1 &");
+        let home_val = std::env::var("HOME").unwrap_or_default();
+        let home_escaped = home_val.replace('\'', "'\\''");
+        let sh = if !home_val.trim().is_empty() {
+            format!("HOME='{home_escaped}' DUOVECT_USER_HOME='{home_escaped}' '{exe_escaped}' --no-auto-elevate >/dev/null 2>&1 &")
+        } else {
+            format!("'{exe_escaped}' --no-auto-elevate >/dev/null 2>&1 &")
+        };
         let apple = format!("do shell script \"{}\" with administrator privileges", sh.replace('\\', "\\\\").replace('"', "\\\""));
         let status = std::process::Command::new("/usr/bin/osascript")
             .args(["-e", &apple])
@@ -4057,6 +4164,11 @@ pub fn run() {
             }
 
             #[cfg(not(target_os = "android"))]
+            if let Some(pop) = app.get_webview_window("quota_pop") {
+                let _ = pop.set_ignore_cursor_events(true);
+            }
+
+            #[cfg(not(target_os = "android"))]
             {
                 let status_item = MenuItem::with_id(app, "status", "○ 内核已停止", false, None::<&str>)?;
                 let route_item = MenuItem::with_id(app, "route", "待配置", false, None::<&str>)?;
@@ -4544,7 +4656,7 @@ pub fn run() {
             get_widget_dock,
             set_widget_dock,
             set_widget_peek_open,
-            set_widget_quota_hover,
+            set_widget_quota_pop,
             quick_recover_relay,
             snap_widget_after_drag,
             set_widget_expanded,

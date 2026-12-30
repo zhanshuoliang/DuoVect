@@ -5878,6 +5878,28 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .obs-stage.dock-left .dv-side-dock-shell {
   flex-direction: row-reverse;
 }
+.dv-qpop-stage {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 6px;
+  background: transparent;
+  overflow: hidden;
+}
+.dv-qpop-stage .dv-cap-quota-pop {
+  width: 100%;
+  animation: none;
+  border: 0;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34);
+}
+.dv-qpop-stage[data-theme="light"] .dv-cap-quota-pop {
+  background: rgba(248, 251, 249, 0.97);
+  border: 0;
+  box-shadow: 0 10px 22px rgba(15, 23, 20, 0.14);
+  color: #121a16;
+}
 .dv-cap-quota-pop {
   width: 218px;
   padding: 12px 13px;

@@ -365,6 +365,111 @@ function WidgetParticleCanvas({ orientation, state, speedBps, theme }) {
   return <canvas ref={canvasRef} className="dv-fx-canvas" />;
 }
 
+function fmtQuotaResetShort(iso) {
+  if (!iso) return "—";
+  const target = Date.parse(iso);
+  if (!Number.isFinite(target)) return "—";
+  const diffSec = Math.max(0, Math.floor((target - Date.now()) / 1000));
+  if (diffSec === 0) return "即将重置";
+  const d = Math.floor(diffSec / 86400);
+  const h = Math.floor((diffSec % 86400) / 3600);
+  const m = Math.floor((diffSec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${Math.max(1, m)}m`;
+}
+
+function fmtQuotaTokensShort(n) {
+  const num = Number(n) || 0;
+  if (num >= 100_000_000) return `${(num / 100_000_000).toFixed(2)}亿`;
+  if (num >= 10_000) return `${(num / 10_000).toFixed(num >= 1_000_000 ? 1 : 2)}万`;
+  return num.toLocaleString();
+}
+
+function renderQuotaBrandGlyph(id, sz = 13) {
+  if (id === "codex") return <IconBrandOpenai size={sz + 1} stroke={1.9} />;
+  if (id === "volcengine") {
+    return (
+      <svg width={sz} height={sz} viewBox="0 0 24 24" fill="currentColor">
+        <path d="M3.5 18.5L9.4 6.8l3.5 6.9 2.3-4.1 5.3 8.9h-17z" />
+      </svg>
+    );
+  }
+  return (
+    <svg width={sz} height={sz} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 3.4c1.8 0 3.2 1.6 4.4 4.7l3.2 8.9c.3.9-.4 1.8-1.3 1.6l-1.7-.4c-1-.3-1.7-1.2-2.2-2.4-.5-1.5-1.3-2.7-2.4-2.7s-1.9 1.2-2.4 2.7c-.5 1.2-1.2 2.1-2.2 2.4l-1.7.4c-.9.2-1.6-.7-1.3-1.6l3.2-8.9C8.8 5 10.2 3.4 12 3.4z" />
+    </svg>
+  );
+}
+
+export function QuotaPopView() {
+  const [data, setData] = useState(null);
+
+  useEffect(() => {
+    if (!native) return;
+    let unlisten;
+    listen("hopway:quota-pop", (evt) => {
+      if (evt.payload) setData(evt.payload);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  if (!data) return <div className="dv-qpop-stage" />;
+  const prov = data.provider;
+  const color = data.color || "#2dd4bf";
+
+  return (
+    <div className="dv-qpop-stage" data-theme={data.theme || "dark"} data-seed={data.seed || "emerald"}>
+      <div className="dv-cap-quota-pop">
+        <div className="dv-cqp-head">
+          <span className="dv-cqp-icon" style={{ color }}>
+            {renderQuotaBrandGlyph(data.id, 14)}
+          </span>
+          <div className="dv-cqp-title-wrap">
+            <div className="dv-cqp-title">{prov?.name || data.label}</div>
+            <div className="dv-cqp-plan">{prov?.plan || "—"}</div>
+          </div>
+        </div>
+        <div className="dv-cqp-body">
+          {prov?.windows && prov.windows.length > 0 ? (
+            prov.windows.map((w) => (
+              <div key={w.label} className="dv-cqp-row">
+                <div className="dv-cqp-meta">
+                  <span className="dv-cqp-label">{w.label}</span>
+                  <span className="dv-cqp-reset mono">{fmtQuotaResetShort(w.resetsAt)}</span>
+                  <span className={`dv-cqp-pct mono ${w.low ? "err" : ""}`}>{w.remainingPct}%</span>
+                </div>
+                <div className="dv-cqp-track">
+                  <div
+                    className="dv-cqp-fill"
+                    style={{
+                      width: `${Math.max(2, w.remainingPct)}%`,
+                      background: w.low ? "#fb7185" : color,
+                    }}
+                  />
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="dv-cqp-empty">
+              {prov?.error || prov?.plan || "暂无额度数据"}
+            </div>
+          )}
+        </div>
+        {prov?.todayTokens > 0 && (
+          <div className="dv-cqp-foot mono">
+            今日消耗 · {fmtQuotaTokensShort(prov.todayTokens)} tokens
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const [overview, setOverview] = useState(DEMO_OVERVIEW);
   const [firewallRules, setFirewallRules] = useState([]);
@@ -1216,48 +1321,37 @@ export function App() {
     fn();
   };
 
-  const openQuotaHover = (id) => {
+  const openQuotaHover = (item, prov) => {
     if (quotaHoverTimerRef.current) {
       clearTimeout(quotaHoverTimerRef.current);
       quotaHoverTimerRef.current = null;
     }
-    const seq = ++hoverSeqRef.current;
-    if (quotaHoverOpenRef.current) {
-      setHoveredQuotaId(id);
-      return;
-    }
+    hoverSeqRef.current += 1;
+    setHoveredQuotaId(item.id);
     quotaHoverOpenRef.current = true;
-    if (!native) {
-      setHoveredQuotaId(id);
-      return;
-    }
-    void invoke("set_widget_quota_hover", { open: true })
-      .catch(() => {})
-      .finally(() => {
-        requestAnimationFrame(() => {
-          if (hoverSeqRef.current === seq) {
-            setHoveredQuotaId(id);
-          }
-        });
+    if (native) {
+      void invoke("set_widget_quota_pop", {
+        payload: {
+          id: item.id,
+          label: item.label,
+          color: item.color,
+          provider: prov || null,
+          theme: resolvedTheme,
+          seed,
+        },
       });
+    }
   };
 
   const scheduleCloseQuotaHover = () => {
     if (quotaHoverTimerRef.current) clearTimeout(quotaHoverTimerRef.current);
     quotaHoverTimerRef.current = setTimeout(() => {
-      const seq = ++hoverSeqRef.current;
       setHoveredQuotaId(null);
-      if (quotaHoverOpenRef.current) {
-        quotaHoverOpenRef.current = false;
-        if (native) {
-          requestAnimationFrame(() => {
-            if (hoverSeqRef.current === seq) {
-              void invoke("set_widget_quota_hover", { open: false });
-            }
-          });
-        }
+      quotaHoverOpenRef.current = false;
+      if (native) {
+        void invoke("set_widget_quota_pop", { payload: null });
       }
-    }, 160);
+    }, 80);
   };
 
   const clearQuotaHoverImmediate = () => {
@@ -1268,6 +1362,9 @@ export function App() {
     }
     setHoveredQuotaId(null);
     quotaHoverOpenRef.current = false;
+    if (native) {
+      void invoke("set_widget_quota_pop", { payload: null });
+    }
   };
 
   const handleToggleWidgetExpanded = () => {
@@ -1474,99 +1571,11 @@ export function App() {
           ? `↓${liveSpeedShort}`
           : statusText;
 
-    const fmtWidgetReset = (iso) => {
-      if (!iso) return "—";
-      const target = Date.parse(iso);
-      if (!Number.isFinite(target)) return "—";
-      const diffSec = Math.max(0, Math.floor((target - Date.now()) / 1000));
-      if (diffSec === 0) return "即将重置";
-      const d = Math.floor(diffSec / 86400);
-      const h = Math.floor((diffSec % 86400) / 3600);
-      const m = Math.floor((diffSec % 3600) / 60);
-      if (d > 0) return `${d}d ${h}h`;
-      if (h > 0) return `${h}h ${m}m`;
-      return `${Math.max(1, m)}m`;
-    };
-    const fmtWidgetTokens = (n) => {
-      const num = Number(n) || 0;
-      if (num >= 100_000_000) return `${(num / 100_000_000).toFixed(2)}亿`;
-      if (num >= 10_000) return `${(num / 10_000).toFixed(num >= 1_000_000 ? 1 : 2)}万`;
-      return num.toLocaleString();
-    };
     const quotaDefs = [
       { id: "codex", label: "Codex", color: "#2dd4bf", fallback: 100 },
       { id: "volcengine", label: "火山引擎", color: "#2563eb", fallback: null },
       { id: "antigravity", label: "Antigravity", color: "#3b82f6", fallback: null },
     ];
-    const hoveredDef = hoveredQuotaId ? quotaDefs.find((d) => d.id === hoveredQuotaId) : null;
-    const hoveredProv = hoveredDef ? (quotaSnap?.providers || []).find((x) => x.id === hoveredDef.id) : null;
-    const renderProviderGlyph = (id, sz = 13) => {
-      if (id === "codex") return <IconBrandOpenai size={sz + 1} stroke={1.9} />;
-      if (id === "volcengine") {
-        return (
-          <svg width={sz} height={sz} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M3.5 18.5L9.4 6.8l3.5 6.9 2.3-4.1 5.3 8.9h-17z" />
-          </svg>
-        );
-      }
-      return (
-        <svg width={sz} height={sz} viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 3.4c1.8 0 3.2 1.6 4.4 4.7l3.2 8.9c.3.9-.4 1.8-1.3 1.6l-1.7-.4c-1-.3-1.7-1.2-2.2-2.4-.5-1.5-1.3-2.7-2.4-2.7s-1.9 1.2-2.4 2.7c-.5 1.2-1.2 2.1-2.2 2.4l-1.7.4c-.9.2-1.6-.7-1.3-1.6l3.2-8.9C8.8 5 10.2 3.4 12 3.4z" />
-        </svg>
-      );
-    };
-    const renderQuotaPopover = () => {
-      if (!hoveredDef) return null;
-      return (
-        <div
-          className="dv-cap-quota-pop no-drag"
-          onMouseEnter={() => openQuotaHover(hoveredDef.id)}
-          onMouseLeave={scheduleCloseQuotaHover}
-          onClick={guardClick(() => native && invoke("show_main"))}
-        >
-          <div className="dv-cqp-head">
-            <span className="dv-cqp-icon" style={{ color: hoveredDef.color }}>
-              {renderProviderGlyph(hoveredDef.id, 14)}
-            </span>
-            <div className="dv-cqp-title-wrap">
-              <div className="dv-cqp-title">{hoveredProv?.name || hoveredDef.label}</div>
-              <div className="dv-cqp-plan">{hoveredProv?.plan || "—"}</div>
-            </div>
-          </div>
-          <div className="dv-cqp-body">
-            {hoveredProv?.windows && hoveredProv.windows.length > 0 ? (
-              hoveredProv.windows.map((w) => (
-                <div key={w.label} className="dv-cqp-row">
-                  <div className="dv-cqp-meta">
-                    <span className="dv-cqp-label">{w.label}</span>
-                    <span className="dv-cqp-reset mono">{fmtWidgetReset(w.resetsAt)}</span>
-                    <span className={`dv-cqp-pct mono ${w.low ? "err" : ""}`}>{w.remainingPct}%</span>
-                  </div>
-                  <div className="dv-cqp-track">
-                    <div
-                      className="dv-cqp-fill"
-                      style={{
-                        width: `${Math.max(2, w.remainingPct)}%`,
-                        background: w.low ? "#fb7185" : hoveredDef.color,
-                      }}
-                    />
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="dv-cqp-empty">
-                {hoveredProv?.error || hoveredProv?.plan || "暂无额度数据"}
-              </div>
-            )}
-          </div>
-          {hoveredProv?.todayTokens > 0 && (
-            <div className="dv-cqp-foot mono">
-              今日消耗 · {fmtWidgetTokens(hoveredProv.todayTokens)} tokens
-            </div>
-          )}
-        </div>
-      );
-    };
 
     return (
       <div
@@ -1587,170 +1596,150 @@ export function App() {
             <span className={`dv-peek-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
           </div>
         ) : isSideDock ? (
-          <div className="dv-side-dock-shell">
-            {renderQuotaPopover()}
-            <div
-              className={`dv-shimmer-ring ${fxState}`}
-              onMouseDown={handleWidgetMouseDown}
-              title={ipHoverTitle}
-            >
-              <div className={`dv-capsule-side ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
-                <WidgetParticleCanvas orientation="v" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
-                <button
-                  className="dv-fg dv-orb-btn"
-                  onClick={guardClick(() => native && invoke("show_main"))}
-                  title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
-                >
-                  <span className={`dv-orb ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
-                </button>
+          <div
+            className={`dv-shimmer-ring ${fxState}`}
+            onMouseDown={handleWidgetMouseDown}
+            title={ipHoverTitle}
+          >
+            <div className={`dv-capsule-side ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
+              <WidgetParticleCanvas orientation="v" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
+              <button
+                className="dv-fg dv-orb-btn"
+                onClick={guardClick(() => native && invoke("show_main"))}
+                title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
+              >
+                <span className={`dv-orb ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
+              </button>
 
-                <div className="dv-fg dv-ab-route-v" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-                  <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`} title={`H1: ${activeRelayNode?.name || "-"}`}>
-                    {h1Code}
-                  </span>
-                  <div className={`dv-eq ${eqCls}`}>
-                    <span /><span /><span /><span />
-                  </div>
-                  <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`} title={isTripped ? "BLOCKED" : `H2: ${pinnedDisplay}`}>
-                    {isTripped ? "CUT" : h2Code}
-                  </span>
+              <div className="dv-fg dv-ab-route-v" onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+                <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`} title={`H1: ${activeRelayNode?.name || "-"}`}>
+                  {h1Code}
+                </span>
+                <div className={`dv-eq ${eqCls}`}>
+                  <span /><span /><span /><span />
                 </div>
+                <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`} title={isTripped ? "BLOCKED" : `H2: ${pinnedDisplay}`}>
+                  {isTripped ? "CUT" : h2Code}
+                </span>
+              </div>
 
-                <div className={`dv-fg dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
-                  {capsuleReadout}
-                </div>
+              <div className={`dv-fg dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
+                {capsuleReadout}
+              </div>
 
-                <div className="dv-fg dv-cap-rings-stack" onClick={guardClick(() => native && invoke("show_main"))}>
-                  <span className="dv-cap-rings-div" />
-                  {quotaDefs.map((item) => {
-                    const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
-                    const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
-                    const circ = 88;
-                    const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
-                    const isLow = Boolean(p?.lowAlert);
-                    const tipLines = p?.windows?.length
-                      ? [
-                          `${p.name} (${p.plan})`,
-                          ...p.windows.map((w) => `${w.label}: ${w.remainingPct}% (${fmtWidgetReset(w.resetsAt)})`),
-                        ].join("\n")
-                      : `${p?.name || item.label}: ${p?.error || p?.plan || "暂无数据"}`;
-                    return (
-                      <div
-                        key={item.id}
-                        className={`dv-cap-ring-item ${hoveredQuotaId === item.id ? "active" : ""}`}
-                        onMouseEnter={() => openQuotaHover(item.id)}
-                        onMouseLeave={scheduleCloseQuotaHover}
-                        title={tipLines}
-                      >
-                        <div className="dv-cap-ring-wrap">
-                          <svg className="dv-cap-ring-svg" viewBox="0 0 34 34">
-                            <circle className="dv-cap-ring-track" cx="17" cy="17" r="14" />
-                            <circle
-                              className="dv-cap-ring-prog"
-                              cx="17"
-                              cy="17"
-                              r="14"
-                              stroke={item.color}
-                              strokeDasharray={circ}
-                              strokeDashoffset={dashOffset}
-                            />
-                          </svg>
-                          <span className="dv-cap-ring-icon">
-                            {renderProviderGlyph(item.id, 13)}
-                          </span>
-                        </div>
-                        <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
-                          {pct != null ? `${pct}%` : "—"}
+              <div className="dv-fg dv-cap-rings-stack" onClick={guardClick(() => native && invoke("show_main"))}>
+                <span className="dv-cap-rings-div" />
+                {quotaDefs.map((item) => {
+                  const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
+                  const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
+                  const circ = 88;
+                  const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
+                  const isLow = Boolean(p?.lowAlert);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`dv-cap-ring-item ${hoveredQuotaId === item.id ? "active" : ""}`}
+                      onMouseEnter={() => openQuotaHover(item, p)}
+                      onMouseLeave={scheduleCloseQuotaHover}
+                    >
+                      <div className="dv-cap-ring-wrap">
+                        <svg className="dv-cap-ring-svg" viewBox="0 0 34 34">
+                          <circle className="dv-cap-ring-track" cx="17" cy="17" r="14" />
+                          <circle
+                            className="dv-cap-ring-prog"
+                            cx="17"
+                            cy="17"
+                            r="14"
+                            stroke={item.color}
+                            strokeDasharray={circ}
+                            strokeDashoffset={dashOffset}
+                          />
+                        </svg>
+                        <span className="dv-cap-ring-icon">
+                          {renderQuotaBrandGlyph(item.id, 13)}
                         </span>
                       </div>
-                    );
-                  })}
-                </div>
+                      <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
+                        {pct != null ? `${pct}%` : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
         ) : !widgetExpanded ? (
-          <div className="dv-top-dock-shell">
-            <div
-              className={`dv-shimmer-ring ${fxState}`}
-              onMouseDown={handleWidgetMouseDown}
-              title={ipHoverTitle}
-            >
-              <div className={`dv-capsule-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
-                <WidgetParticleCanvas orientation="h" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
-                <div className="dv-fg" style={{ gap: 7 }}>
-                  <button
-                    className="dv-orb-btn sm"
-                    onClick={guardClick(() => native && invoke("show_main"))}
-                    title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
-                  >
-                    <span className={`dv-orb sm ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
-                  </button>
-                  <div className="dv-ab-route-h" onClick={guardClick(handleToggleWidgetExpanded)}>
-                    <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`}>{h1Code}</span>
-                    <span className="dv-hop-sep">·</span>
-                    <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`}>{isTripped ? "CUT" : h2Code}</span>
-                  </div>
-                </div>
-
-                <div className="dv-fg" style={{ gap: 7 }} onClick={guardClick(handleToggleWidgetExpanded)}>
-                  <div className={`dv-eq ${eqCls}`}>
-                    <span /><span /><span /><span />
-                  </div>
-                  <span className={`dv-capsule-stat mono ${gateVis.cls}`}>
-                    {capsuleReadout}
-                  </span>
-                </div>
-
-                <div className="dv-fg dv-cap-rings-h" onClick={guardClick(() => native && invoke("show_main"))}>
-                  <span className="dv-cap-rings-vdiv" />
-                  {quotaDefs.map((item) => {
-                    const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
-                    const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
-                    const circ = 63;
-                    const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
-                    const isLow = Boolean(p?.lowAlert);
-                    const tipLines = p?.windows?.length
-                      ? [
-                          `${p.name} (${p.plan})`,
-                          ...p.windows.map((w) => `${w.label}: ${w.remainingPct}% (${fmtWidgetReset(w.resetsAt)})`),
-                        ].join("\n")
-                      : `${p?.name || item.label}: ${p?.error || p?.plan || "暂无数据"}`;
-                    return (
-                      <div
-                        key={item.id}
-                        className={`dv-cap-ring-item-h ${hoveredQuotaId === item.id ? "active" : ""}`}
-                        onMouseEnter={() => openQuotaHover(item.id)}
-                        onMouseLeave={scheduleCloseQuotaHover}
-                        title={tipLines}
-                      >
-                        <div className="dv-cap-ring-wrap sm">
-                          <svg className="dv-cap-ring-svg sm" viewBox="0 0 26 26">
-                            <circle className="dv-cap-ring-track" cx="13" cy="13" r="10" />
-                            <circle
-                              className="dv-cap-ring-prog"
-                              cx="13"
-                              cy="13"
-                              r="10"
-                              stroke={item.color}
-                              strokeDasharray={circ}
-                              strokeDashoffset={dashOffset}
-                            />
-                          </svg>
-                          <span className="dv-cap-ring-icon">
-                            {renderProviderGlyph(item.id, 10)}
-                          </span>
-                        </div>
-                        <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
-                          {pct != null ? `${pct}%` : "—"}
-                        </span>
-                      </div>
-                    );
-                  })}
+          <div
+            className={`dv-shimmer-ring ${fxState}`}
+            onMouseDown={handleWidgetMouseDown}
+            title={ipHoverTitle}
+          >
+            <div className={`dv-capsule-bar ${gateVis.cls} ${overview.core.running ? "alive" : ""} ${isTripped ? "tripped" : ""}`}>
+              <WidgetParticleCanvas orientation="h" state={fxState} speedBps={totalBps} theme={resolvedTheme} />
+              <div className="dv-fg" style={{ gap: 7 }}>
+                <button
+                  className="dv-orb-btn sm"
+                  onClick={guardClick(() => native && invoke("show_main"))}
+                  title={`${t("widget.openMainTip")}\n${ipHoverTitle}`}
+                >
+                  <span className={`dv-orb sm ${gateVis.cls} ${overview.core.running ? "alive" : ""}`} />
+                </button>
+                <div className="dv-ab-route-h" onClick={guardClick(handleToggleWidgetExpanded)}>
+                  <span className={`dv-hop-txt muted mono ${isTripped ? "err" : ""}`}>{h1Code}</span>
+                  <span className="dv-hop-sep">·</span>
+                  <span className={`dv-hop-txt mono ${isTripped ? "err" : ""}`}>{isTripped ? "CUT" : h2Code}</span>
                 </div>
               </div>
+
+              <div className="dv-fg" style={{ gap: 7 }} onClick={guardClick(handleToggleWidgetExpanded)}>
+                <div className={`dv-eq ${eqCls}`}>
+                  <span /><span /><span /><span />
+                </div>
+                <span className={`dv-capsule-stat mono ${gateVis.cls}`}>
+                  {capsuleReadout}
+                </span>
+              </div>
+
+              <div className="dv-fg dv-cap-rings-h" onClick={guardClick(() => native && invoke("show_main"))}>
+                <span className="dv-cap-rings-vdiv" />
+                {quotaDefs.map((item) => {
+                  const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
+                  const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
+                  const circ = 63;
+                  const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
+                  const isLow = Boolean(p?.lowAlert);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`dv-cap-ring-item-h ${hoveredQuotaId === item.id ? "active" : ""}`}
+                      onMouseEnter={() => openQuotaHover(item, p)}
+                      onMouseLeave={scheduleCloseQuotaHover}
+                    >
+                      <div className="dv-cap-ring-wrap sm">
+                        <svg className="dv-cap-ring-svg sm" viewBox="0 0 26 26">
+                          <circle className="dv-cap-ring-track" cx="13" cy="13" r="10" />
+                          <circle
+                            className="dv-cap-ring-prog"
+                            cx="13"
+                            cy="13"
+                            r="10"
+                            stroke={item.color}
+                            strokeDasharray={circ}
+                            strokeDashoffset={dashOffset}
+                          />
+                        </svg>
+                        <span className="dv-cap-ring-icon">
+                          {renderQuotaBrandGlyph(item.id, 10)}
+                        </span>
+                      </div>
+                      <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
+                        {pct != null ? `${pct}%` : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            {renderQuotaPopover()}
           </div>
         ) : (
           <div className={`obs-expanded-card ${isTripped ? "tripped" : ""}`} onMouseDown={handleWidgetMouseDown}>
