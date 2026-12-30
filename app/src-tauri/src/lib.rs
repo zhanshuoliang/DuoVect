@@ -1,4 +1,5 @@
 pub mod android_bridge;
+mod ai_quota;
 mod diagnostics;
 mod firewall;
 mod gatekeeper;
@@ -70,6 +71,7 @@ struct RuntimeState {
     failover_log: Arc<diagnostics::FailoverRecorder>,
     ota_state: Mutex<OtaRuntimeSnapshot>,
     ota_busy: AtomicBool,
+    ai_quota_cache: Arc<ai_quota::AiQuotaCache>,
 }
 
 /// Tracks exit-leg auto failover: static ISP exits (LinkStatic etc.) silently drop some airport
@@ -1644,6 +1646,20 @@ async fn update_settings(
                 trimmed.to_owned()
             };
         }
+        if let Some(ak) = patch.volcengine_ak {
+            let trimmed = ak.trim();
+            if !trimmed.is_empty() {
+                cfg.volcengine_ak = trimmed.to_owned();
+                state.ai_quota_cache.clear();
+            }
+        }
+        if let Some(sk) = patch.volcengine_sk {
+            let trimmed = sk.trim();
+            if !trimmed.is_empty() {
+                cfg.volcengine_sk = trimmed.to_owned();
+                state.ai_quota_cache.clear();
+            }
+        }
         store::save(&path, &cfg)?;
         cfg.clone()
     };
@@ -2611,8 +2627,8 @@ fn widget_logical_size(dock: &str, expanded: bool, peek_open: bool) -> (f64, f64
         (376.0, 316.0)
     } else {
         match dock {
-            "peek" => if peek_open { (68.0, 172.0) } else { (14.0, 92.0) },
-            "right" | "left" => (68.0, 172.0),
+            "peek" => if peek_open { (74.0, 348.0) } else { (14.0, 92.0) },
+            "right" | "left" => (74.0, 348.0),
             "top" => (228.0, 58.0),
             _ => (228.0, 58.0),
         }
@@ -3180,6 +3196,40 @@ async fn webdav_pull_sync(
 }
 
 #[tauri::command]
+async fn get_ai_quota(
+    state: State<'_, RuntimeState>,
+    range: Option<String>,
+    force: Option<bool>,
+) -> Result<ai_quota::AiQuotaSnapshot, String> {
+    let range_key = match range.as_deref() {
+        Some("7d") => "7d",
+        Some("30d") => "30d",
+        Some("all") => "all",
+        _ => "today",
+    }
+    .to_owned();
+    let do_force = force.unwrap_or(false);
+    if !do_force {
+        if let Some(cached) = state.ai_quota_cache.get_if_fresh(&range_key, 30) {
+            return Ok(cached);
+        }
+    }
+    let (ak, sk) = {
+        let cfg = state.config.lock().unwrap();
+        (cfg.volcengine_ak.clone(), cfg.volcengine_sk.clone())
+    };
+    let cache = Arc::clone(&state.ai_quota_cache);
+    let range_c = range_key.clone();
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        ai_quota::collect_snapshot(&range_c, &ak, &sk)
+    })
+    .await
+    .map_err(|_| "采集 AI 额度异常")?;
+    cache.set(&range_key, snap.clone());
+    Ok(snap)
+}
+
+#[tauri::command]
 async fn sync_dev_tool_proxies(
     app: tauri::AppHandle,
     state: State<'_, RuntimeState>,
@@ -3600,6 +3650,7 @@ pub fn run() {
                 failover_log: Arc::new(diagnostics::FailoverRecorder::default()),
                 ota_state: Mutex::new(OtaRuntimeSnapshot::default()),
                 ota_busy: AtomicBool::new(false),
+                ai_quota_cache: Arc::new(ai_quota::AiQuotaCache::default()),
             };
             sync_watchdog(&runtime, &initial_cfg);
             app.manage(runtime);
@@ -4428,6 +4479,7 @@ pub fn run() {
             webdav_push_sync,
             webdav_pull_sync,
             sync_dev_tool_proxies,
+            get_ai_quota,
         ])
         .build(tauri::generate_context!())
         .expect("DuoVect failed to build")

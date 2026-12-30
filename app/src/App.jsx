@@ -16,6 +16,7 @@ import flagCountries from "flag-icons/country.json";
 import { CagedAppModal, CustomProxyModal, SubscriptionModal } from "./Modals.jsx";
 import { ObsidianDashboard } from "./ObsidianDashboard.jsx";
 import { ProcessHopTopology } from "./ProcessHopTopology.jsx";
+import { AiQuotaPage } from "./AiQuotaPage.jsx";
 import titleLight from "./assets/duovect/title-on-light.svg";
 import titleDark from "./assets/duovect/title-on-dark.svg";
 import { LANG_KEY, makeT, resolveLang } from "./i18n.js";
@@ -254,6 +255,7 @@ const RAIL_ITEMS = [
   { id: "dashboard", label: "仪表盘", icon: IconGauge },
   { id: "proxies", label: "代理", icon: IconWorld },
   { id: "ai-cage", label: "AI Cage", icon: IconCpu },
+  { id: "quota", label: "额度", icon: IconBoltFilled },
   { id: "profiles", label: "配置", icon: IconFolder },
   { id: "logs", label: "日志", icon: IconFileText },
   { id: "settings", label: "设置", icon: IconSettings },
@@ -400,6 +402,9 @@ export function App() {
   const [failoverEvents, setFailoverEvents] = useState([]);
   const [androidPkgInput, setAndroidPkgInput] = useState("");
   const [settingsTab, setSettingsTab] = useState("general");
+  const [quotaRange, setQuotaRange] = useState("today");
+  const [quotaSnap, setQuotaSnap] = useState(null);
+  const [quotaLoading, setQuotaLoading] = useState(false);
   const [langMode, setLangMode] = useState(() => localStorage.getItem(LANG_KEY) || "auto");
   const resolvedLang = useMemo(() => resolveLang(langMode), [langMode]);
   const t = useMemo(() => makeT(resolvedLang), [resolvedLang]);
@@ -663,6 +668,27 @@ export function App() {
       setSpeedTesting(false);
     }
   }, [showToast]);
+
+  const refreshQuota = useCallback(async (force = false, rangeOverride) => {
+    if (!native || isAndroid) return;
+    const rng = rangeOverride || quotaRange;
+    setQuotaLoading(true);
+    try {
+      const snap = await invoke("get_ai_quota", { range: rng, force });
+      setQuotaSnap(snap);
+    } catch {
+      // Keep previous snapshot silently
+    } finally {
+      setQuotaLoading(false);
+    }
+  }, [isAndroid, quotaRange]);
+
+  useEffect(() => {
+    if (!native || isAndroid) return;
+    void refreshQuota(false, quotaRange);
+    const timer = setInterval(() => void refreshQuota(false, quotaRange), 60000);
+    return () => clearInterval(timer);
+  }, [isAndroid, quotaRange, refreshQuota]);
 
   useEffect(() => {
     if (page !== "logs") return;
@@ -1397,6 +1423,60 @@ export function App() {
               <div className={`dv-fg dv-capsule-stat mono ${gateVis.cls}`} onClick={guardClick(handleToggleWidgetExpanded)} title={ipHoverTitle}>
                 {capsuleReadout}
               </div>
+
+              <div className="dv-fg dv-cap-rings-stack" onClick={guardClick(() => native && invoke("show_main"))} title={t("nav.quota")}>
+                <span className="dv-cap-rings-div" />
+                {[
+                  { id: "codex", color: "#2dd4bf", fallback: 100 },
+                  { id: "volcengine", color: "#2563eb", fallback: null },
+                  { id: "antigravity", color: "#3b82f6", fallback: null },
+                ].map((item) => {
+                  const p = (quotaSnap?.providers || []).find((x) => x.id === item.id);
+                  const pct = p?.primaryPct != null ? p.primaryPct : item.fallback;
+                  const circ = 88;
+                  const dashOffset = pct != null ? circ * (1 - pct / 100) : circ;
+                  const isLow = Boolean(p?.lowAlert);
+                  return (
+                    <div key={item.id} className="dv-cap-ring-item">
+                      <div className="dv-cap-ring-wrap">
+                        <svg className="dv-cap-ring-svg" viewBox="0 0 34 34">
+                          <circle className="dv-cap-ring-track" cx="17" cy="17" r="14" />
+                          <circle
+                            className="dv-cap-ring-prog"
+                            cx="17"
+                            cy="17"
+                            r="14"
+                            stroke={item.color}
+                            strokeDasharray={circ}
+                            strokeDashoffset={dashOffset}
+                          />
+                        </svg>
+                        <span className="dv-cap-ring-icon">
+                          {item.id === "codex" && (
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+                              <circle cx="12" cy="12" r="4" />
+                              <path d="M12 3a9 9 0 0 1 7.8 4.5M20 12a8 8 0 0 1-4 6.9M12 21a9 9 0 0 1-7.8-4.5M4 12a8 8 0 0 1 4-6.9" />
+                            </svg>
+                          )}
+                          {item.id === "volcengine" && (
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                              <path d="M3.5 18.5L9.4 6.8l3.5 6.9 2.3-4.1 5.3 8.9h-17z" />
+                            </svg>
+                          )}
+                          {item.id === "antigravity" && (
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                              <path d="M12 3.4c1.8 0 3.2 1.6 4.4 4.7l3.2 8.9c.3.9-.4 1.8-1.3 1.6l-1.7-.4c-1-.3-1.7-1.2-2.2-2.4-.5-1.5-1.3-2.7-2.4-2.7s-1.9 1.2-2.4 2.7c-.5 1.2-1.2 2.1-2.2 2.4l-1.7.4c-.9.2-1.6-.7-1.3-1.6l3.2-8.9C8.8 5 10.2 3.4 12 3.4z" />
+                            </svg>
+                          )}
+                        </span>
+                      </div>
+                      <span className={`dv-cap-ring-pct mono ${isLow ? "err" : ""}`}>
+                        {pct != null ? `${pct}%` : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         ) : !widgetExpanded ? (
@@ -1574,7 +1654,7 @@ export function App() {
   const otaReady = otaState.status === "ready" && otaHasUpdate;
   const otaDownloading = otaState.status === "downloading" && otaHasUpdate;
   const otaAvailable = (otaState.status === "available" || otaHasUpdate) && !otaReady && !otaDownloading;
-  const onSettingsOtaTab = page === "settings" && settingsTab === "tools";
+  const onSettingsOtaTab = page === "settings" && settingsTab === "updates";
   const showOtaFloatCard = !widgetView && !onSettingsOtaTab && (otaReady || otaAvailable || otaDownloading || otaInstalling) && otaHasUpdate && otaVer && dismissedOtaVersion !== otaVer;
 
   const fmtOtaSpeed = (bps) => {
@@ -1661,7 +1741,7 @@ export function App() {
                   setDismissedOtaVersion("");
                 } else {
                   setPage("settings");
-                  setSettingsTab("tools");
+                  setSettingsTab("updates");
                 }
               }}
               title={`v${otaVer}`}
@@ -1689,7 +1769,7 @@ export function App() {
         {/* Collapsible Grouped Left NavigationRail */}
         <nav className="fc-rail">
           {[
-            { key: "core", label: t("nav.groupCore"), ids: ["dashboard", "proxies", "ai-cage"] },
+            { key: "core", label: t("nav.groupCore"), ids: isAndroid ? ["dashboard", "proxies", "ai-cage"] : ["dashboard", "proxies", "ai-cage", "quota"] },
             { key: "system", label: t("nav.groupSystem"), ids: ["profiles", "logs", "settings"] },
           ].map((grp) => {
             const open = isAndroid ? true : navGroupsOpen[grp.key] !== false;
@@ -1711,13 +1791,17 @@ export function App() {
                     {items.map((item) => {
                       const Icon = item.icon;
                       const active = page === item.id;
-                      const navKey = { dashboard: "nav.dashboard", proxies: "nav.proxies", "ai-cage": "nav.aiCage", profiles: "nav.profiles", logs: "nav.logs", settings: "nav.settings" }[item.id];
+                      const navKey = { dashboard: "nav.dashboard", proxies: "nav.proxies", "ai-cage": "nav.aiCage", quota: "nav.quota", profiles: "nav.profiles", logs: "nav.logs", settings: "nav.settings" }[item.id];
+                      const hasQuotaAlert = item.id === "quota" && (quotaSnap?.providers || []).some((p) => p.lowAlert);
                       return (
                         <button key={item.id} className={`fc-rail-item ${active ? "active" : ""}`} onClick={() => setPage(item.id)}>
                           <span className="fc-rail-pill" style={{ position: "relative" }}>
                             <Icon size={20} stroke={active ? 2.15 : 1.75} />
                             {item.id === "settings" && (otaReady || otaAvailable) && (
                               <span className="dv-rail-dot" />
+                            )}
+                            {hasQuotaAlert && (
+                              <span className="dv-rail-dot" style={{ background: "#fb7185" }} />
                             )}
                           </span>
                           <span>{navKey ? t(navKey) : item.label}</span>
@@ -2382,6 +2466,25 @@ export function App() {
                             </>
                           )}
                         </div>
+                        {(() => {
+                          const qid = app.kind === "antigravity" ? "antigravity" : app.kind === "codex_desktop" ? "codex" : null;
+                          const qp = qid ? (quotaSnap?.providers || []).find((x) => x.id === qid) : null;
+                          if (!qp || qp.primaryPct == null) return null;
+                          return (
+                            <div className="dv-ai-quota-inline">
+                              <div className="dv-ai-quota-line">
+                                <span>{qid === "antigravity" ? "Gemini 5h" : "5-hour"}</span>
+                                <span className={`mono ${qp.lowAlert ? "err" : ""}`}>{qp.primaryPct}%</span>
+                              </div>
+                              <div className="dv-q-track">
+                                <div
+                                  className={`dv-q-fill ${qp.lowAlert ? "err" : qid === "antigravity" ? "ag" : "cx"}`}
+                                  style={{ width: `${Math.max(2, qp.primaryPct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         <div className="fc-ai-foot">
                           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -2466,6 +2569,29 @@ export function App() {
               </>
             );
           })()}
+
+          {/* ==================== PAGE 3.5: AI TOKEN & QUOTA ==================== */}
+          {page === "quota" && !isAndroid && (
+            <AiQuotaPage
+              quotaSnap={quotaSnap}
+              range={quotaRange}
+              onRangeChange={(r) => setQuotaRange(r)}
+              loading={quotaLoading}
+              onRefresh={(force) => void refreshQuota(force, quotaRange)}
+              volcengineConfigured={Boolean(overview.store.volcengineConfigured)}
+              volcengineAkHint={overview.store.volcengineAkHint || ""}
+              onSaveVolcengine={async (ak, sk) => {
+                if (!native) return;
+                await runAction(
+                  () => invoke("update_settings", { patch: { volcengineAk: ak, volcengineSk: sk } }),
+                  t("quota.veSaved"),
+                );
+                void refreshQuota(true, quotaRange);
+              }}
+              busy={busy}
+              t={t}
+            />
+          )}
 
           {/* ==================== PAGE 4: PROFILES (FLCLASH-STYLE SUBSCRIPTIONS & EXITS) ==================== */}
           {page === "profiles" && (() => {
@@ -3280,30 +3406,65 @@ export function App() {
                 );
               }
             };
+            const settingsCategories = [
+              { id: "general", label: t("settings.catGeneral"), sub: t("settings.catGeneralSub"), icon: IconSun },
+              {
+                id: "network",
+                label: t("settings.catNetwork"),
+                sub: t("settings.catNetworkSub", { port: overview.store.dailyPort || 7897, sec: overview.store.probeIntervalSecs || 15 }),
+                icon: IconAdjustmentsHorizontal,
+              },
+              { id: "system", label: t("settings.catSystem"), sub: t("settings.catSystemSub"), icon: IconCpu },
+              ...(overview.platform !== "android"
+                ? [{ id: "sync", label: t("settings.catSync"), sub: t("settings.catSyncSub"), icon: IconTerminal2 }]
+                : []),
+              {
+                id: "updates",
+                label: t("settings.catUpdates"),
+                sub: otaHasUpdate
+                  ? t("settings.catUpdatesNew", { v: otaVer })
+                  : t("settings.catUpdatesSub", { v: overview.appVersion || "4.31.0" }),
+                icon: IconRefresh,
+                badge: otaHasUpdate,
+              },
+            ];
             return (
               <>
-                <div className="fc-page-head" style={{ flexWrap: "wrap", gap: 12 }}>
+                <div className="fc-page-head">
                   <h1 className="fc-page-title">{t("settings.title")}</h1>
-                  <div className="fc-settings-tabs" role="tablist">
-                    {[
-                      ["general", t("settings.tabGeneral")],
-                      ["network", t("settings.tabNetwork")],
-                      ["tools", t("settings.tabTools")],
-                    ].map(([id, label]) => (
-                      <button
-                        key={id}
-                        role="tab"
-                        aria-selected={settingsTab === id}
-                        className={`fc-settings-tab ${settingsTab === id ? "active" : ""}`}
-                        onClick={() => setSettingsTab(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
 
-                <div key={settingsTab} className="dv-sub-enter">
+                <div className="dv-settings-ld">
+                  <nav className="dv-settings-nav" role="tablist" aria-label={t("settings.title")}>
+                    {settingsCategories.map((cat) => {
+                      const CatIcon = cat.icon;
+                      const active = settingsTab === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`dv-settings-nav-item ${active ? "active" : ""}`}
+                          onClick={() => setSettingsTab(cat.id)}
+                        >
+                          <span className="dv-settings-nav-icon">
+                            <CatIcon size={17} stroke={1.9} />
+                          </span>
+                          <span className="dv-settings-nav-text">
+                            <span className="dv-settings-nav-title">
+                              {cat.label}
+                              {cat.badge && <span className="fc-dot ok" style={{ width: 6, height: 6 }} />}
+                            </span>
+                            <span className="dv-settings-nav-sub">{cat.sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  <div className="dv-settings-detail">
+                    <div key={settingsTab} className="dv-sub-enter">
                 {/* TAB 1: GENERAL (Appearance, Language & Startup) */}
                 {settingsTab === "general" && (
                   <>
@@ -3571,38 +3732,44 @@ export function App() {
                         </div>
                       </div>
 
-                      <div className="fc-list-tile">
+                      <div className="fc-list-tile" style={{ flexWrap: "wrap", gap: 12 }}>
                         <div>
                           <div className="fc-tile-title">{t("settings.probeInterval")}</div>
                           <div className="fc-tile-sub">{t("settings.probeIntervalSub")}</div>
                         </div>
-                        <select
-                          className="m3-select"
-                          style={{ width: 130, padding: "6px 10px" }}
-                          value={overview.store.probeIntervalSecs}
-                          onChange={(e) => native && runAction(() => invoke("update_settings", { patch: { probeIntervalSecs: Number(e.target.value) } }), t("settings.probeInterval"))}
-                        >
+                        <div className="fc-settings-seg">
                           {[10, 15, 30, 60].map((n) => (
-                            <option key={n} value={n}>{t("settings.secUnit", { n })}</option>
+                            <button
+                              key={n}
+                              type="button"
+                              className={Number(overview.store.probeIntervalSecs) === n ? "active" : ""}
+                              disabled={busy}
+                              onClick={() => native && runAction(() => invoke("update_settings", { patch: { probeIntervalSecs: n } }), t("settings.probeInterval"))}
+                            >
+                              {t("settings.secUnit", { n })}
+                            </button>
                           ))}
-                        </select>
+                        </div>
                       </div>
 
-                      <div className="fc-list-tile">
+                      <div className="fc-list-tile" style={{ flexWrap: "wrap", gap: 12 }}>
                         <div>
                           <div className="fc-tile-title">{t("settings.recoveryThreshold")}</div>
                           <div className="fc-tile-sub">{t("settings.recoveryThresholdSub")}</div>
                         </div>
-                        <select
-                          className="m3-select"
-                          style={{ width: 130, padding: "6px 10px" }}
-                          value={overview.store.recoveryThreshold}
-                          onChange={(e) => native && runAction(() => invoke("update_settings", { patch: { recoveryThreshold: Number(e.target.value) } }), t("settings.recoveryThreshold"))}
-                        >
+                        <div className="fc-settings-seg">
                           {[1, 2, 3].map((n) => (
-                            <option key={n} value={n}>{t("settings.hitsUnit", { n })}</option>
+                            <button
+                              key={n}
+                              type="button"
+                              className={Number(overview.store.recoveryThreshold) === n ? "active" : ""}
+                              disabled={busy}
+                              onClick={() => native && runAction(() => invoke("update_settings", { patch: { recoveryThreshold: n } }), t("settings.recoveryThreshold"))}
+                            >
+                              {t("settings.hitsUnit", { n })}
+                            </button>
                           ))}
-                        </select>
+                        </div>
                       </div>
 
                       <div className="fc-list-tile">
@@ -3629,15 +3796,196 @@ export function App() {
                   </>
                 )}
 
-                {/* TAB 3: TOOLS & UPDATES */}
-                {settingsTab === "tools" && (
+                {/* PANE 3: RULES & SYSTEM */}
+                {settingsTab === "system" && (
+                  <>
+                    <div className="fc-section-label">{t("settings.toolsSection")}</div>
+                    <div className="fc-tools-grid three-col">
+                      <button className="fc-tool-card" onClick={() => setActiveSheet("rules")}>
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconWorld size={19} stroke={1.8} /></div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolRules")}</div>
+                            <div className="fc-tile-sub">{overview.core.geodataReady ? t("settings.toolRulesOk") : t("settings.toolRulesMissing")}</div>
+                          </div>
+                        </div>
+                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
+                      </button>
+
+                      <button className="fc-tool-card" onClick={() => setActiveSheet("core")}>
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconCpu size={19} stroke={1.8} /></div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolCore")}</div>
+                            <div className="fc-tile-sub">{overview.core.running ? t("dash.running") : t("gate.stopped")}</div>
+                          </div>
+                        </div>
+                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
+                      </button>
+
+                      <button className="fc-tool-card" onClick={() => setActiveSheet("firewall")}>
+                        <div className="fc-tile-left">
+                          <div className="fc-tile-icon"><IconLock size={19} stroke={1.8} /></div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolFirewall")}</div>
+                            <div className="fc-tile-sub">{t("settings.toolFirewallSub", { count: fwCount })}</div>
+                          </div>
+                        </div>
+                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {/* PANE 4: SYNC & DEVELOPER (Desktop only) */}
+                {settingsTab === "sync" && overview.platform !== "android" && (
+                  <>
+                    <div className="fc-section-label">{t("settings.webdavTitle")}</div>
+                    <div className="fc-card" style={{ marginBottom: 18, padding: "18px 22px", gap: 12 }}>
+                      <div className="fc-tile-sub">{t("settings.webdavSub")}</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                        <input
+                          className="m3-input"
+                          placeholder={`${t("settings.webdavUrl")} (https://dav.example.com/dav)`}
+                          value={webdavUrlInput}
+                          onChange={(e) => setWebdavUrlInput(e.target.value)}
+                        />
+                        <input
+                          className="m3-input"
+                          placeholder={t("settings.webdavPath")}
+                          value={webdavPathInput}
+                          onChange={(e) => setWebdavPathInput(e.target.value)}
+                        />
+                        <input
+                          className="m3-input"
+                          placeholder={t("settings.webdavUser")}
+                          value={webdavUserInput}
+                          onChange={(e) => setWebdavUserInput(e.target.value)}
+                        />
+                        <input
+                          className="m3-input"
+                          type="password"
+                          placeholder={overview.store.webdavHasPassword ? t("settings.webdavPassSaved") : t("settings.webdavPass")}
+                          value={webdavPassInput}
+                          onChange={(e) => setWebdavPassInput(e.target.value)}
+                        />
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button
+                          className="fc-btn tonal sm"
+                          disabled={busy}
+                          onClick={() => {
+                            if (!native) return;
+                            const patch = {
+                              webdavUrl: webdavUrlInput.trim(),
+                              webdavUsername: webdavUserInput.trim(),
+                              webdavPath: webdavPathInput.trim() || "duovect-sync.dat",
+                            };
+                            if (webdavPassInput.length > 0) {
+                              patch.webdavPassword = webdavPassInput;
+                            }
+                            void runAction(async () => {
+                              const res = await invoke("update_settings", { patch });
+                              setWebdavPassInput("");
+                              return res;
+                            }, t("common.save"));
+                          }}
+                        >
+                          {t("common.save")}
+                        </button>
+                        <button
+                          className="fc-btn filled sm"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (!native) return;
+                            setBusy(true);
+                            try {
+                              const url = await invoke("webdav_push_sync");
+                              showToast(`${t("settings.webdavPushOk")}: ${url}`);
+                            } catch (err) {
+                              showToast(String(err));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          {t("settings.webdavPush")}
+                        </button>
+                        <button
+                          className="fc-btn outlined sm"
+                          disabled={busy}
+                          onClick={() => native && runAction(() => invoke("webdav_pull_sync"), t("settings.webdavPullOk"))}
+                        >
+                          {t("settings.webdavPull")}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="fc-section-label">{t("settings.catSync")}</div>
+                    <div className="fc-list-group">
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">{t("settings.devProxyTitle")}</div>
+                          <div className="fc-tile-sub">{t("settings.devProxySub", { port: overview.store.dailyPort || 7897 })}</div>
+                        </div>
+                        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                          <button
+                            className="fc-btn filled sm"
+                            disabled={busy}
+                            onClick={async () => {
+                              if (!native) return;
+                              setBusy(true);
+                              try {
+                                showToast(await invoke("sync_dev_tool_proxies", { enable: true }));
+                              } catch (err) {
+                                showToast(String(err));
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            {t("settings.devProxySync")}
+                          </button>
+                          <button
+                            className="fc-btn outlined sm"
+                            disabled={busy}
+                            onClick={async () => {
+                              if (!native) return;
+                              setBusy(true);
+                              try {
+                                showToast(await invoke("sync_dev_tool_proxies", { enable: false }));
+                              } catch (err) {
+                                showToast(String(err));
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            {t("settings.devProxyClear")}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="fc-list-tile">
+                        <div>
+                          <div className="fc-tile-title">{t("settings.agentApiTitle")}</div>
+                          <div className="fc-tile-sub mono">{t("settings.agentApiSub", { port: (overview.store.controllerPort || 19097) + 1 })}</div>
+                        </div>
+                        <span className="pill ok" style={{ flexShrink: 0 }}>127.0.0.1</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* PANE 5: SOFTWARE UPDATES (OTA) */}
+                {settingsTab === "updates" && (
                   <>
                     <div className="fc-section-label">{t("settings.otaSection")}</div>
                     <div className="fc-list-group" style={{ marginBottom: 18 }}>
                       <div className="fc-list-tile">
                         <div>
                           <div className="fc-tile-title">
-                            {t("settings.currentVersion")} <span className="mono">v{overview.appVersion || "4.26.3"}</span>
+                            {t("settings.currentVersion")} <span className="mono">v{overview.appVersion || "4.31.0"}</span>
                             {otaHasUpdate && (
                               <span className="fc-badge sm ok" style={{ marginLeft: 8 }}>{t("settings.newVersion", { v: otaVer })}</span>
                             )}
@@ -3746,182 +4094,10 @@ export function App() {
                         <div className="fc-tile-sub" style={{ marginTop: 6 }}>{t("settings.customManifestSub")}</div>
                       </details>
                     </div>
-
-                    <div className="fc-section-label">{t("settings.toolsSection")}</div>
-                    <div className="fc-tools-grid">
-                      <button className="fc-tool-card" onClick={() => setActiveSheet("rules")}>
-                        <div className="fc-tile-left">
-                          <div className="fc-tile-icon"><IconWorld size={19} stroke={1.8} /></div>
-                          <div style={{ minWidth: 0 }}>
-                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolRules")}</div>
-                            <div className="fc-tile-sub">{overview.core.geodataReady ? t("settings.toolRulesOk") : t("settings.toolRulesMissing")}</div>
-                          </div>
-                        </div>
-                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
-                      </button>
-
-                      <button className="fc-tool-card" onClick={() => setActiveSheet("core")}>
-                        <div className="fc-tile-left">
-                          <div className="fc-tile-icon"><IconCpu size={19} stroke={1.8} /></div>
-                          <div style={{ minWidth: 0 }}>
-                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolCore")}</div>
-                            <div className="fc-tile-sub">{overview.core.running ? t("dash.running") : t("gate.stopped")}</div>
-                          </div>
-                        </div>
-                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
-                      </button>
-
-                      <button className="fc-tool-card" onClick={() => setActiveSheet("firewall")}>
-                        <div className="fc-tile-left">
-                          <div className="fc-tile-icon"><IconLock size={19} stroke={1.8} /></div>
-                          <div style={{ minWidth: 0 }}>
-                            <div className="fc-tile-title" style={{ fontSize: 14 }}>{t("settings.toolFirewall")}</div>
-                            <div className="fc-tile-sub">{t("settings.toolFirewallSub", { count: fwCount })}</div>
-                          </div>
-                        </div>
-                        <IconChevronRight size={16} style={{ color: "var(--m3-outline)", flexShrink: 0 }} />
-                      </button>
-                    </div>
-
-                    {overview.platform !== "android" && (
-                      <div className="fc-card" style={{ marginTop: 14, padding: "16px 20px", gap: 10 }}>
-                        <details>
-                          <summary className="fc-tile-sub" style={{ cursor: "pointer", userSelect: "none", fontWeight: 600, fontSize: 14, color: "var(--m3-on-surface)" }}>
-                            {t("settings.webdavTitle")}
-                          </summary>
-                          <div className="fc-tile-sub" style={{ marginTop: 6 }}>{t("settings.webdavSub")}</div>
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
-                            <input
-                              className="m3-input"
-                              placeholder={`${t("settings.webdavUrl")} (https://dav.example.com/dav)`}
-                              value={webdavUrlInput}
-                              onChange={(e) => setWebdavUrlInput(e.target.value)}
-                            />
-                            <input
-                              className="m3-input"
-                              placeholder={t("settings.webdavPath")}
-                              value={webdavPathInput}
-                              onChange={(e) => setWebdavPathInput(e.target.value)}
-                            />
-                            <input
-                              className="m3-input"
-                              placeholder={t("settings.webdavUser")}
-                              value={webdavUserInput}
-                              onChange={(e) => setWebdavUserInput(e.target.value)}
-                            />
-                            <input
-                              className="m3-input"
-                              type="password"
-                              placeholder={overview.store.webdavHasPassword ? t("settings.webdavPassSaved") : t("settings.webdavPass")}
-                              value={webdavPassInput}
-                              onChange={(e) => setWebdavPassInput(e.target.value)}
-                            />
-                          </div>
-                          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-                            <button
-                              className="fc-btn tonal sm"
-                              disabled={busy}
-                              onClick={() => {
-                                if (!native) return;
-                                const patch = {
-                                  webdavUrl: webdavUrlInput.trim(),
-                                  webdavUsername: webdavUserInput.trim(),
-                                  webdavPath: webdavPathInput.trim() || "duovect-sync.dat",
-                                };
-                                if (webdavPassInput.length > 0) {
-                                  patch.webdavPassword = webdavPassInput;
-                                }
-                                void runAction(async () => {
-                                  const res = await invoke("update_settings", { patch });
-                                  setWebdavPassInput("");
-                                  return res;
-                                }, t("common.save"));
-                              }}
-                            >
-                              {t("common.save")}
-                            </button>
-                            <button
-                              className="fc-btn filled sm"
-                              disabled={busy}
-                              onClick={async () => {
-                                if (!native) return;
-                                setBusy(true);
-                                try {
-                                  const url = await invoke("webdav_push_sync");
-                                  showToast(`${t("settings.webdavPushOk")}: ${url}`);
-                                } catch (err) {
-                                  showToast(String(err));
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                            >
-                              {t("settings.webdavPush")}
-                            </button>
-                            <button
-                              className="fc-btn outlined sm"
-                              disabled={busy}
-                              onClick={() => native && runAction(() => invoke("webdav_pull_sync"), t("settings.webdavPullOk"))}
-                            >
-                              {t("settings.webdavPull")}
-                            </button>
-                          </div>
-                        </details>
-
-                        <div className="fc-list-tile" style={{ marginTop: 8, paddingTop: 12, borderTop: "1px solid var(--m3-outline-variant)" }}>
-                          <div>
-                            <div className="fc-tile-title">{t("settings.devProxyTitle")}</div>
-                            <div className="fc-tile-sub">{t("settings.devProxySub", { port: overview.store.dailyPort || 7897 })}</div>
-                          </div>
-                          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                            <button
-                              className="fc-btn filled sm"
-                              disabled={busy}
-                              onClick={async () => {
-                                if (!native) return;
-                                setBusy(true);
-                                try {
-                                  showToast(await invoke("sync_dev_tool_proxies", { enable: true }));
-                                } catch (err) {
-                                  showToast(String(err));
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                            >
-                              {t("settings.devProxySync")}
-                            </button>
-                            <button
-                              className="fc-btn outlined sm"
-                              disabled={busy}
-                              onClick={async () => {
-                                if (!native) return;
-                                setBusy(true);
-                                try {
-                                  showToast(await invoke("sync_dev_tool_proxies", { enable: false }));
-                                } catch (err) {
-                                  showToast(String(err));
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                            >
-                              {t("settings.devProxyClear")}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="fc-list-tile" style={{ marginTop: 8 }}>
-                          <div>
-                            <div className="fc-tile-title">{t("settings.agentApiTitle")}</div>
-                            <div className="fc-tile-sub mono">{t("settings.agentApiSub", { port: (overview.store.controllerPort || 19097) + 1 })}</div>
-                          </div>
-                          <span className="pill ok" style={{ flexShrink: 0 }}>127.0.0.1</span>
-                        </div>
-                      </div>
-                    )}
                   </>
                 )}
+                    </div>
+                  </div>
                 </div>
               </>
             );
@@ -4081,7 +4257,7 @@ export function App() {
               className="fc-btn outlined sm"
               onClick={() => {
                 setPage("settings");
-                setSettingsTab("tools");
+                setSettingsTab("updates");
                 setDismissedOtaVersion(otaVer);
               }}
             >

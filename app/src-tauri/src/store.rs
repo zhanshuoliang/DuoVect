@@ -194,6 +194,10 @@ pub struct HopWayConfig {
     pub webdav_password: String,
     #[serde(default = "default_webdav_path")]
     pub webdav_path: String,
+    #[serde(default)]
+    pub volcengine_ak: String,
+    #[serde(default)]
+    pub volcengine_sk: String,
     #[serde(default = "default_caged_apps")]
     pub caged_apps: Vec<CagedAppConfig>,
 }
@@ -339,6 +343,8 @@ impl Default for HopWayConfig {
             webdav_username: String::new(),
             webdav_password: String::new(),
             webdav_path: default_webdav_path(),
+            volcengine_ak: String::new(),
+            volcengine_sk: String::new(),
             caged_apps: default_caged_apps(),
         }
     }
@@ -423,6 +429,8 @@ pub struct StoreView {
     pub webdav_username: String,
     pub webdav_has_password: bool,
     pub webdav_path: String,
+    pub volcengine_configured: bool,
+    pub volcengine_ak_hint: String,
     pub caged_apps: Vec<CagedAppConfig>,
 }
 
@@ -498,6 +506,8 @@ pub struct SettingsPatch {
     pub webdav_username: Option<String>,
     pub webdav_password: Option<String>,
     pub webdav_path: Option<String>,
+    pub volcengine_ak: Option<String>,
+    pub volcengine_sk: Option<String>,
 }
 
 // ---------------- Helpers ----------------
@@ -882,6 +892,8 @@ pub fn export_portable_seed(cfg: &HopWayConfig, out_path: &Path) -> Result<(), S
     // Let the target machine use its own bundled `core/mihomo.exe` rather than a host-specific absolute path
     portable.core_binary_override = None;
     portable.webdav_password = String::new();
+    portable.volcengine_ak = String::new();
+    portable.volcengine_sk = String::new();
     for app in &mut portable.caged_apps {
         app.exe_path = generalize_user_env_path(&app.exe_path);
     }
@@ -1633,6 +1645,17 @@ impl HopWayConfig {
             webdav_username: self.webdav_username.clone(),
             webdav_has_password: !self.webdav_password.trim().is_empty(),
             webdav_path: self.webdav_path.clone(),
+            volcengine_configured: !self.volcengine_ak.trim().is_empty() && !self.volcengine_sk.trim().is_empty(),
+            volcengine_ak_hint: {
+                let ak = self.volcengine_ak.trim();
+                if ak.len() >= 8 {
+                    format!("{}••••{}", &ak[..4], &ak[ak.len() - 4..])
+                } else if !ak.is_empty() {
+                    "••••••".into()
+                } else {
+                    String::new()
+                }
+            },
             caged_apps: self.caged_apps.clone(),
         }
     }
