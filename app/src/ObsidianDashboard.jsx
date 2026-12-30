@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import {
   IconAlertTriangleFilled,
   IconBolt,
+  IconBrandOpenai,
   IconChevronRight,
   IconCode,
   IconRefresh,
@@ -541,7 +542,7 @@ export function ObsidianDashboard({
                   disabled={busy || !aiCanLaunch}
                   onClick={() => onLaunchApp("codex-desktop")}
                 >
-                  <span className="hw-ai-badge"><IconCode size={14} stroke={1.9} /></span>
+                  <span className="hw-ai-badge"><IconBrandOpenai size={15} stroke={1.85} /></span>
                   <div className="hw-ai-flat-meta">
                     <div className="hw-ai-flat-name">Codex</div>
                     {!aiCanLaunch && <div className="hw-ai-flat-sub">{t("dash.blocked")}</div>}

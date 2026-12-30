@@ -3210,18 +3210,43 @@ async fn get_ai_quota(
     .to_owned();
     let do_force = force.unwrap_or(false);
     if !do_force {
-        if let Some(cached) = state.ai_quota_cache.get_if_fresh(&range_key, 30) {
+        if let Some(cached) = state.ai_quota_cache.get_if_fresh(&range_key, 240) {
             return Ok(cached);
         }
     }
-    let (ak, sk) = {
+    let (ak, sk, hop_mode, daily_port, cage_port) = {
         let cfg = state.config.lock().unwrap();
-        (cfg.volcengine_ak.clone(), cfg.volcengine_sk.clone())
+        (
+            cfg.volcengine_ak.clone(),
+            cfg.volcengine_sk.clone(),
+            cfg.hop_mode.clone(),
+            cfg.daily_port,
+            cfg.cage_port,
+        )
+    };
+    let mihomo_running = state.mihomo.is_running();
+    let gate_open = state.gatekeeper.is_open();
+    let (agy_proxy_url, allow_agy_remote) = if hop_mode == "single_relay" {
+        if mihomo_running {
+            (Some(format!("http://127.0.0.1:{daily_port}")), true)
+        } else {
+            (None, do_force)
+        }
+    } else if mihomo_running && gate_open {
+        (Some(format!("http://127.0.0.1:{cage_port}")), true)
+    } else {
+        (None, false)
     };
     let cache = Arc::clone(&state.ai_quota_cache);
     let range_c = range_key.clone();
     let snap = tauri::async_runtime::spawn_blocking(move || {
-        ai_quota::collect_snapshot(&range_c, &ak, &sk)
+        ai_quota::collect_snapshot(
+            &range_c,
+            &ak,
+            &sk,
+            agy_proxy_url.as_deref(),
+            allow_agy_remote,
+        )
     })
     .await
     .map_err(|_| "采集 AI 额度异常")?;

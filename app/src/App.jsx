@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   IconAdjustmentsHorizontal, IconAlertTriangleFilled, IconArrowRight, IconArrowsShuffle,
-  IconBoltFilled, IconCheck, IconChevronRight, IconCompass, IconCopy, IconCpu,
+  IconBoltFilled, IconBrandOpenai, IconCheck, IconChevronRight, IconCompass, IconCopy, IconCpu,
   IconDeviceDesktop, IconExternalLink, IconFileText, IconFolder, IconFolderOpen, IconGauge,
   IconLoader2, IconLock, IconMinus, IconMoon, IconMoonFilled, IconPencil,
   IconPlayerPauseFilled, IconPlayerPlayFilled, IconPlus, IconRefresh, IconSearch, IconSettings,
@@ -137,12 +137,7 @@ function AiAppIcon({ kind, name, iconSrc, accent }) {
         </svg>
       );
     case "codex_desktop":
-      return (
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 3.5L19.2 7.7V16.3L12 20.5L4.8 16.3V7.7L12 3.5Z" fill={accent} fillOpacity="0.16" stroke={accent} strokeWidth="1.9" strokeLinejoin="round" />
-          <path d="M9.4 10.2L7.4 12L9.4 13.8M14.6 10.2L16.6 12L14.6 13.8M12.8 9.4L11.2 14.6" stroke={accent} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
+      return <IconBrandOpenai size={22} stroke={1.85} style={{ color: accent }} />;
     case "devin_desktop":
       return (
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -273,22 +268,45 @@ function WidgetParticleCanvas({ orientation, state, speedBps, theme }) {
       return;
     }
     const isV = orientation === "v";
-    const w = isV ? 48 : 204;
-    const h = isV ? 150 : 36;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    cv.width = w * dpr;
-    cv.height = h * dpr;
+    let w = cv.clientWidth || (isV ? 48 : 204);
+    let h = cv.clientHeight || (isV ? 320 : 36);
     const ctx = cv.getContext("2d");
     if (!ctx) return;
-    ctx.scale(dpr, dpr);
 
-    const particles = Array.from({ length: 16 }, () => ({
+    const particles = Array.from({ length: isV ? 18 : 14 }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,
-      r: 0.7 + Math.random() * 1.1,
-      speed: 0.4 + Math.random() * 0.75,
+      r: 0.7 + Math.random() * 0.9,
+      vy: 0.08 + Math.random() * 0.14,
+      vx: 0.32 + Math.random() * 0.42,
       phase: Math.random() * Math.PI * 2,
     }));
+
+    const syncSize = () => {
+      const nextW = Math.max(1, Math.round(cv.clientWidth || (isV ? 48 : 204)));
+      const nextH = Math.max(1, Math.round(cv.clientHeight || (isV ? 320 : 36)));
+      if (nextW === w && nextH === h && cv.width === nextW * dpr && cv.height === nextH * dpr) {
+        return;
+      }
+      const scaleX = w > 0 ? nextW / w : 1;
+      const scaleY = h > 0 ? nextH / h : 1;
+      w = nextW;
+      h = nextH;
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const p of particles) {
+        p.x = Math.min(w - 2, Math.max(2, p.x * scaleX));
+        p.y = Math.min(h - 2, Math.max(2, p.y * scaleY));
+      }
+    };
+
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncSize) : null;
+    ro?.observe(cv);
 
     let rafId = 0;
     let t = 0;
@@ -298,7 +316,7 @@ function WidgetParticleCanvas({ orientation, state, speedBps, theme }) {
       ctx.clearRect(0, 0, w, h);
       if (cur.state !== "off") {
         const bps = cur.speedBps || 0;
-        const mult = cur.state === "tripped" ? 1.8 : bps >= 1024 * 1024 ? 2.8 : bps >= 100 * 1024 ? 1.6 : 0.85;
+        const speedMult = cur.state === "tripped" ? 1.55 : bps >= 1024 * 1024 ? 1.9 : bps >= 100 * 1024 ? 1.25 : 0.9;
         const rgb = cur.state === "tripped"
           ? "244, 63, 94"
           : cur.state === "warn"
@@ -309,21 +327,26 @@ function WidgetParticleCanvas({ orientation, state, speedBps, theme }) {
 
         for (const p of particles) {
           if (isV) {
-            p.y += p.speed * 0.36 * mult;
-            p.x += Math.sin(t * 1.3 + p.phase) * 0.14;
-            if (p.y > h - 10) {
-              p.y = 14;
-              p.x = 10 + Math.random() * (w - 20);
+            p.y -= p.vy * speedMult;
+            p.x += Math.sin(t * 0.9 + p.phase) * 0.16;
+            if (p.y < -4) {
+              p.y = h + 4;
+              p.x = 6 + Math.random() * Math.max(8, w - 12);
             }
+            if (p.x < -2) p.x = w + 2;
+            if (p.x > w + 2) p.x = -2;
           } else {
-            p.x += p.speed * 0.56 * mult;
-            p.y += Math.sin(t * 1.5 + p.phase) * 0.12;
-            if (p.x > w - 12) {
-              p.x = 20;
-              p.y = 7 + Math.random() * (h - 14);
+            p.x += p.vx * speedMult;
+            p.y += Math.sin(t * 1.1 + p.phase) * 0.1;
+            if (p.x > w + 4) {
+              p.x = -4;
+              p.y = 6 + Math.random() * Math.max(8, h - 12);
             }
+            if (p.y < -2) p.y = h + 2;
+            if (p.y > h + 2) p.y = -2;
           }
-          const alpha = (0.28 + 0.52 * (Math.sin(t * 2.2 + p.phase) ** 2)) * (bps >= 1024 * 1024 ? 1 : 0.78);
+          const twinkle = Math.sin(t * 1.7 + p.phase) ** 2;
+          const alpha = 0.15 + 0.47 * twinkle * (bps >= 1024 * 1024 ? 1 : 0.88);
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
@@ -333,7 +356,10 @@ function WidgetParticleCanvas({ orientation, state, speedBps, theme }) {
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
   }, [orientation]);
 
   return <canvas ref={canvasRef} className="dv-fx-canvas" />;
@@ -686,7 +712,7 @@ export function App() {
   useEffect(() => {
     if (!native || isAndroid) return;
     void refreshQuota(false, quotaRange);
-    const timer = setInterval(() => void refreshQuota(false, quotaRange), 60000);
+    const timer = setInterval(() => void refreshQuota(false, quotaRange), 300000);
     return () => clearInterval(timer);
   }, [isAndroid, quotaRange, refreshQuota]);
 
@@ -1453,10 +1479,7 @@ export function App() {
                         </svg>
                         <span className="dv-cap-ring-icon">
                           {item.id === "codex" && (
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
-                              <circle cx="12" cy="12" r="4" />
-                              <path d="M12 3a9 9 0 0 1 7.8 4.5M20 12a8 8 0 0 1-4 6.9M12 21a9 9 0 0 1-7.8-4.5M4 12a8 8 0 0 1 4-6.9" />
-                            </svg>
+                            <IconBrandOpenai size={14} stroke={1.9} />
                           )}
                           {item.id === "volcengine" && (
                             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">

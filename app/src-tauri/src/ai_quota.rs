@@ -436,7 +436,7 @@ pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaWindow> {
     windows
 }
 
-fn collect_antigravity() -> ProviderQuota {
+fn collect_antigravity(proxy_url: Option<&str>, allow_remote: bool) -> ProviderQuota {
     let mut conv_count = 0u64;
     if let Some(home) = user_home_dir() {
         let brain_dir = home.join(".gemini").join("antigravity").join("brain");
@@ -445,8 +445,33 @@ fn collect_antigravity() -> ProviderQuota {
         }
     }
 
+    if !allow_remote {
+        return ProviderQuota {
+            id: "antigravity".into(),
+            name: "Antigravity".into(),
+            plan: "等待出口锁定".into(),
+            source: "agy-cli".into(),
+            available: false,
+            primary_pct: None,
+            low_alert: false,
+            today_tokens: 0,
+            total_tokens: 0,
+            windows: Vec::new(),
+            error: None,
+        };
+    }
+
     let mut cmd = Command::new("agy");
     cmd.arg("usage");
+    if let Some(p) = proxy_url.filter(|s| !s.is_empty()) {
+        cmd.env("HTTP_PROXY", p)
+            .env("HTTPS_PROXY", p)
+            .env("ALL_PROXY", p)
+            .env("http_proxy", p)
+            .env("https_proxy", p)
+            .env("all_proxy", p)
+            .env("NO_PROXY", "127.0.0.1,localhost");
+    }
     hide_cmd(&mut cmd);
 
     match cmd.output() {
@@ -511,7 +536,273 @@ fn collect_antigravity() -> ProviderQuota {
 
 // ---------------- Collector 3: Volcengine (Ark Agent/Coding Plan) ----------------
 
-fn parse_volcengine_usage_json(raw: &str) -> Result<(String, Vec<QuotaWindow>), String> {
+fn epoch_any_to_rfc3339(v: Option<&Value>) -> Option<String> {
+    let val = v?;
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Ok(n) = trimmed.parse::<i64>() {
+            let secs = if n > 20_000_000_000 { n / 1000 } else { n };
+            return epoch_to_rfc3339(secs);
+        }
+        return Some(trimmed.to_owned());
+    }
+    let raw = val.as_i64().or_else(|| val.as_f64().map(|f| f as i64))?;
+    if raw <= 0 {
+        return None;
+    }
+    let secs = if raw > 20_000_000_000 { raw / 1000 } else { raw };
+    epoch_to_rfc3339(secs)
+}
+
+fn volcengine_env_first(names: &[&str]) -> String {
+    for name in names {
+        if let Ok(val) = std::env::var(name) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
+fn resolve_arkcli_binary() -> Option<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(path_os) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_os));
+    }
+    #[cfg(windows)]
+    {
+        for (env_key, rel) in [
+            ("APPDATA", "npm"),
+            ("LOCALAPPDATA", "npm"),
+            ("LOCALAPPDATA", "pnpm"),
+            ("USERPROFILE", ".npm-global"),
+        ] {
+            if let Some(base) = std::env::var_os(env_key) {
+                dirs.push(PathBuf::from(base).join(rel));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+            dirs.push(PathBuf::from(d));
+        }
+        if let Some(home) = user_home_dir() {
+            dirs.push(home.join(".npm-global").join("bin"));
+            dirs.push(home.join(".bun").join("bin"));
+            dirs.push(home.join(".local").join("bin"));
+        }
+    }
+
+    let suffixes: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd"]
+    } else {
+        &[""]
+    };
+    let target_os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let target_arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "amd64"
+    };
+    let native_name = format!(
+        "arkcli-{target_os}-{target_arch}{}",
+        if cfg!(windows) { ".exe" } else { "" }
+    );
+
+    let mut fallback: Option<PathBuf> = None;
+    for dir in dirs {
+        // Prefer native binary under node_modules/@volcengine/ark-cli/bin
+        let native_in_dir = dir
+            .join("node_modules")
+            .join("@volcengine")
+            .join("ark-cli")
+            .join("bin")
+            .join(&native_name);
+        if native_in_dir.is_file() {
+            return Some(native_in_dir);
+        }
+        for suffix in suffixes {
+            let candidate = dir.join(format!("arkcli{suffix}"));
+            if !candidate.is_file() {
+                continue;
+            }
+            if let Ok(real) = fs::canonicalize(&candidate) {
+                if let Some(root) = real.parent().and_then(Path::parent) {
+                    if root.file_name().and_then(|n| n.to_str()) == Some("ark-cli") {
+                        let native_bin = root.join("bin").join(&native_name);
+                        if native_bin.is_file() {
+                            return Some(native_bin);
+                        }
+                    }
+                }
+                let is_shim = real
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+                    .unwrap_or(false);
+                if !is_shim {
+                    return Some(real);
+                }
+            }
+            if fallback.is_none() {
+                fallback = Some(candidate);
+            }
+        }
+    }
+    fallback
+}
+
+pub fn parse_arkcli_plan_json(raw: &str) -> Result<(String, Vec<QuotaWindow>), String> {
+    let v: Value = serde_json::from_str(raw).map_err(|_| "arkcli 输出格式无效")?;
+    if v.pointer("/viewer/auth_method").and_then(Value::as_str) == Some("none") {
+        return Err("arkcli 未登录".into());
+    }
+    let items = v
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "arkcli 缺少 items".to_owned())?;
+
+    let mut plans = Vec::new();
+    let mut windows = Vec::new();
+
+    for (product, fallback_name) in [("agent-plan", "Agent Plan"), ("coding-plan", "Coding Plan")] {
+        let Some(item) = items
+            .iter()
+            .find(|e| e.get("product").and_then(Value::as_str) == Some(product))
+        else {
+            continue;
+        };
+        if item.get("error").is_some_and(|e| !e.is_null()) {
+            continue;
+        }
+        if item.get("subscribed").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let Some(periods) = item.get("periods").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut plan_windows = Vec::new();
+        for (raw_label, title) in [
+            ("5h", "5-hour"),
+            ("daily", "Daily"),
+            ("weekly", "Weekly"),
+            ("monthly", "Monthly"),
+        ] {
+            let Some(period) = periods.iter().find(|entry| {
+                let lbl = entry.get("label").and_then(Value::as_str).unwrap_or("");
+                lbl == raw_label || (raw_label == "5h" && lbl == "session")
+            }) else {
+                continue;
+            };
+            let resets_at = period
+                .get("reset_at")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let total = period.get("total").and_then(Value::as_f64);
+            let used = period.get("used").and_then(Value::as_f64);
+            let pct_field = period.get("percent").and_then(Value::as_f64);
+
+            let rem_pct = if total.is_none() && used.is_none() {
+                let Some(used_pct) = pct_field else { continue };
+                if !used_pct.is_finite() || used_pct < 0.0 {
+                    continue;
+                }
+                (100.0 - used_pct.clamp(0.0, 100.0)).round().clamp(0.0, 100.0) as u8
+            } else {
+                let Some(t) = total else { continue };
+                if !t.is_finite() || t <= 0.0 {
+                    continue;
+                }
+                let u = match (used, pct_field) {
+                    (Some(u), _) if u.is_finite() && u >= 0.0 => u,
+                    (None, Some(0.0)) => 0.0,
+                    _ => continue,
+                };
+                let used_pct = (u / t * 100.0).clamp(0.0, 100.0);
+                (100.0 - used_pct).round().clamp(0.0, 100.0) as u8
+            };
+            plan_windows.push(QuotaWindow {
+                label: title.to_owned(),
+                remaining_pct: rem_pct,
+                resets_at,
+                low: rem_pct < 15,
+            });
+        }
+        if !plan_windows.is_empty() {
+            let tier = item
+                .get("tier")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback_name);
+            plans.push(tier.to_owned());
+            windows.extend(plan_windows);
+        }
+    }
+
+    if windows.is_empty() {
+        return Err("arkcli 未发现有效套餐额度".into());
+    }
+    Ok((plans.join(" · "), windows))
+}
+
+fn collect_volcengine_via_arkcli() -> Option<ProviderQuota> {
+    let bin = resolve_arkcli_binary()?;
+    let is_cmd = cfg!(windows)
+        && bin
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+            .unwrap_or(false);
+    let mut cmd = if is_cmd {
+        let mut c = Command::new("cmd.exe");
+        c.args(["/C", &bin.to_string_lossy(), "usage", "plan", "--format", "json"]);
+        c
+    } else {
+        let mut c = Command::new(&bin);
+        c.args(["usage", "plan", "--format", "json"]);
+        c
+    };
+    hide_cmd(&mut cmd);
+
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (plan, windows) = parse_arkcli_plan_json(&stdout).ok()?;
+    let primary_pct = windows.first().map(|w| w.remaining_pct);
+    let low_alert = windows.iter().any(|w| w.low);
+    Some(ProviderQuota {
+        id: "volcengine".into(),
+        name: "火山引擎 Volcengine".into(),
+        plan: format!("{plan} · arkcli"),
+        source: "arkcli".into(),
+        available: true,
+        primary_pct,
+        low_alert,
+        today_tokens: 0,
+        total_tokens: 0,
+        windows,
+        error: None,
+    })
+}
+
+pub fn parse_volcengine_afp_usage_json(raw: &str) -> Result<(String, Vec<QuotaWindow>), String> {
     let v: Value = serde_json::from_str(raw).map_err(|_| "火山接口返回格式无效")?;
     if let Some(err_msg) = v
         .pointer("/ResponseMetadata/Error/Message")
@@ -519,49 +810,118 @@ fn parse_volcengine_usage_json(raw: &str) -> Result<(String, Vec<QuotaWindow>), 
     {
         return Err(err_msg.to_owned());
     }
-    let result = v.get("Result").unwrap_or(&v);
+    let result = v.get("Result").or_else(|| v.get("result")).unwrap_or(&v);
+    let plan = result
+        .get("PlanType")
+        .or_else(|| result.get("planType"))
+        .or_else(|| result.get("PlanName"))
+        .or_else(|| result.get("planName"))
+        .or_else(|| result.get("ProductName"))
+        .or_else(|| result.get("productName"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Agent Plan")
+        .to_owned();
+
+    let mut windows = Vec::new();
+    for (field, lower_field, label) in [
+        ("AFPFiveHour", "afpfivehour", "5-hour"),
+        ("AFPDaily", "afpdaily", "Daily"),
+        ("AFPWeekly", "afpweekly", "Weekly"),
+        ("AFPMonthly", "afpmonthly", "Monthly"),
+    ] {
+        let Some(w) = result.get(field).or_else(|| result.get(lower_field)) else {
+            continue;
+        };
+        let Some(quota) = w.get("Quota").or_else(|| w.get("quota")).and_then(Value::as_f64) else {
+            continue;
+        };
+        if !quota.is_finite() || quota <= 0.0 {
+            continue;
+        }
+        let Some(used) = w.get("Used").or_else(|| w.get("used")).and_then(Value::as_f64) else {
+            continue;
+        };
+        if !used.is_finite() {
+            continue;
+        }
+        let rem_pct = (((quota - used) / quota) * 100.0).round().clamp(0.0, 100.0) as u8;
+        let resets_at = epoch_any_to_rfc3339(
+            w.get("ResetTime")
+                .or_else(|| w.get("resetTime"))
+                .or_else(|| w.get("resetTimestamp")),
+        );
+        windows.push(QuotaWindow {
+            label: label.to_owned(),
+            remaining_pct: rem_pct,
+            resets_at,
+            low: rem_pct < 15,
+        });
+    }
+    Ok((plan, windows))
+}
+
+pub fn parse_volcengine_coding_plan_json(raw: &str) -> Result<(String, Vec<QuotaWindow>), String> {
+    let v: Value = serde_json::from_str(raw).map_err(|_| "火山接口返回格式无效")?;
+    if let Some(err_msg) = v
+        .pointer("/ResponseMetadata/Error/Message")
+        .and_then(Value::as_str)
+    {
+        return Err(err_msg.to_owned());
+    }
+    let result = v.get("Result").or_else(|| v.get("result")).unwrap_or(&v);
     let plan = result
         .get("PlanName")
+        .or_else(|| result.get("planName"))
+        .or_else(|| result.get("PlanTier"))
+        .or_else(|| result.get("planTier"))
         .or_else(|| result.get("ProductName"))
+        .or_else(|| result.get("productName"))
         .and_then(Value::as_str)
-        .unwrap_or("Coding / Agent Plan")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Coding Plan")
         .to_owned();
 
     let mut windows = Vec::new();
     let arr = result
-        .get("Quotas")
-        .or_else(|| result.get("Usages"))
-        .or_else(|| result.get("Items"))
+        .get("QuotaUsage")
+        .or_else(|| result.get("quotaUsage"))
         .and_then(Value::as_array);
     if let Some(items) = arr {
         for item in items {
-            let label = item
-                .get("Period")
-                .or_else(|| item.get("Window"))
-                .or_else(|| item.get("Name"))
+            let level = item
+                .get("Level")
+                .or_else(|| item.get("level"))
                 .and_then(Value::as_str)
-                .unwrap_or("Quota")
-                .to_owned();
-            let used = item.get("Used").and_then(Value::as_f64).unwrap_or(0.0);
-            let total = item
-                .get("Limit")
-                .or_else(|| item.get("Total"))
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+            let label = match level.as_str() {
+                "session" | "5-hour" | "five_hour" | "5h" => "5-hour",
+                "weekly" | "week" => "Weekly",
+                "monthly" | "month" => "Monthly",
+                _ => continue,
+            };
+            let Some(used_pct) = item
+                .get("Percent")
+                .or_else(|| item.get("percent"))
                 .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            let rem_pct = if let Some(p) = item.get("RemainingPercent").and_then(Value::as_f64) {
-                p.round().clamp(0.0, 100.0) as u8
-            } else if total > 0.0 {
-                (((total - used) / total) * 100.0).round().clamp(0.0, 100.0) as u8
-            } else {
+            else {
                 continue;
             };
-            let resets_at = item
-                .get("ResetTime")
-                .or_else(|| item.get("ResetsAt"))
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
+            if !used_pct.is_finite() {
+                continue;
+            }
+            let rem_pct = (100.0 - used_pct.clamp(0.0, 100.0)).round().clamp(0.0, 100.0) as u8;
+            let resets_at = epoch_any_to_rfc3339(
+                item.get("ResetTimestamp")
+                    .or_else(|| item.get("resetTimestamp"))
+                    .or_else(|| item.get("reset_time")),
+            );
             windows.push(QuotaWindow {
-                label,
+                label: label.to_owned(),
                 remaining_pct: rem_pct,
                 resets_at,
                 low: rem_pct < 15,
@@ -571,35 +931,17 @@ fn parse_volcengine_usage_json(raw: &str) -> Result<(String, Vec<QuotaWindow>), 
     Ok((plan, windows))
 }
 
-fn collect_volcengine(ak: &str, sk: &str) -> ProviderQuota {
-    let ak = ak.trim();
-    let sk = sk.trim();
-    if ak.is_empty() || sk.is_empty() {
-        return ProviderQuota {
-            id: "volcengine".into(),
-            name: "火山引擎 Volcengine".into(),
-            plan: "未配置 AK/SK".into(),
-            source: "volcengine-api".into(),
-            available: false,
-            primary_pct: None,
-            low_alert: false,
-            today_tokens: 0,
-            total_tokens: 0,
-            windows: Vec::new(),
-            error: None,
-        };
-    }
-
+fn call_volcengine_openapi(ak: &str, sk: &str, action: &str) -> Result<String, String> {
     let now = Utc::now();
     let x_date = now.format("%Y%m%dT%H%M%SZ").to_string();
     let short_date = now.format("%Y%m%d").to_string();
     let host = "open.volcengineapi.com";
     let service = "ark";
     let region = "cn-beijing";
-    let query = "Action=GetAFPUsage&Version=2024-01-01";
-    let body = "{}";
+    let query = format!("Action={action}&Version=2024-01-01");
+    let body = "";
     let payload_hash = sha256_hex(body.as_bytes());
-    let content_type = "application/json";
+    let content_type = "application/x-www-form-urlencoded; charset=utf-8";
 
     let canonical_headers = format!(
         "content-type:{content_type}\nhost:{host}\nx-content-sha256:{payload_hash}\nx-date:{x_date}\n"
@@ -635,9 +977,9 @@ fn collect_volcengine(ak: &str, sk: &str) -> ProviderQuota {
         "-X",
         "POST",
         "-H",
-        &format!("Content-Type: {content_type}"),
+        "Accept: application/json",
         "-H",
-        &format!("Host: {host}"),
+        &format!("Content-Type: {content_type}"),
         "-H",
         &format!("X-Date: {x_date}"),
         "-H",
@@ -650,62 +992,49 @@ fn collect_volcengine(ak: &str, sk: &str) -> ProviderQuota {
     ]);
     hide_cmd(&mut cmd);
 
-    match cmd.output() {
-        Ok(out) if out.status.success() => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            match parse_volcengine_usage_json(&stdout) {
-                Ok((plan, windows)) => {
-                    let primary_pct = windows.first().map(|w| w.remaining_pct);
-                    let low_alert = windows.iter().any(|w| w.low);
-                    ProviderQuota {
-                        id: "volcengine".into(),
-                        name: "火山引擎 Volcengine".into(),
-                        plan,
-                        source: "volcengine-api".into(),
-                        available: !windows.is_empty(),
-                        primary_pct,
-                        low_alert,
-                        today_tokens: 0,
-                        total_tokens: 0,
-                        windows,
-                        error: None,
-                    }
-                }
-                Err(e) => ProviderQuota {
-                    id: "volcengine".into(),
-                    name: "火山引擎 Volcengine".into(),
-                    plan: "接口鉴权/响应异常".into(),
-                    source: "volcengine-api".into(),
-                    available: false,
-                    primary_pct: None,
-                    low_alert: false,
-                    today_tokens: 0,
-                    total_tokens: 0,
-                    windows: Vec::new(),
-                    error: Some(e),
-                },
-            }
+    let out = cmd.output().map_err(|_| "curl unavailable".to_owned())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if err.is_empty() {
+            "Request failed".into()
+        } else {
+            err
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn collect_volcengine(ak: &str, sk: &str) -> ProviderQuota {
+    let mut ak = ak.trim().to_owned();
+    let mut sk = sk.trim().to_owned();
+    if ak.is_empty() {
+        ak = volcengine_env_first(&[
+            "VOLCENGINE_ACCESS_KEY_ID",
+            "VOLCENGINE_ACCESS_KEY",
+            "VOLC_ACCESSKEY",
+            "VOLC_ACCESS_KEY_ID",
+            "DOUBAO_ACCESS_KEY_ID",
+        ]);
+    }
+    if sk.is_empty() {
+        sk = volcengine_env_first(&[
+            "VOLCENGINE_SECRET_ACCESS_KEY",
+            "VOLCENGINE_SECRET_KEY",
+            "VOLCENGINE_ACCESS_KEY_SECRET",
+            "VOLC_SECRETKEY",
+            "VOLC_SECRET_ACCESS_KEY",
+            "DOUBAO_SECRET_ACCESS_KEY",
+        ]);
+    }
+
+    if ak.is_empty() || sk.is_empty() {
+        if let Some(cli_quota) = collect_volcengine_via_arkcli() {
+            return cli_quota;
         }
-        Ok(out) => {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-            ProviderQuota {
-                id: "volcengine".into(),
-                name: "火山引擎 Volcengine".into(),
-                plan: "连接失败".into(),
-                source: "volcengine-api".into(),
-                available: false,
-                primary_pct: None,
-                low_alert: false,
-                today_tokens: 0,
-                total_tokens: 0,
-                windows: Vec::new(),
-                error: Some(if err.is_empty() { "Request failed".into() } else { err }),
-            }
-        }
-        Err(_) => ProviderQuota {
+        return ProviderQuota {
             id: "volcengine".into(),
             name: "火山引擎 Volcengine".into(),
-            plan: "缺少 curl".into(),
+            plan: "未配置（支持 arkcli 或 AK/SK）".into(),
             source: "volcengine-api".into(),
             available: false,
             primary_pct: None,
@@ -713,16 +1042,87 @@ fn collect_volcengine(ak: &str, sk: &str) -> ProviderQuota {
             today_tokens: 0,
             total_tokens: 0,
             windows: Vec::new(),
-            error: Some("curl unavailable".into()),
-        },
+            error: None,
+        };
+    }
+
+    let mut plan_names = Vec::new();
+    let mut all_windows = Vec::new();
+    let mut last_err: Option<String> = None;
+
+    match call_volcengine_openapi(&ak, &sk, "GetAFPUsage")
+        .and_then(|raw| parse_volcengine_afp_usage_json(&raw))
+    {
+        Ok((plan, windows)) if !windows.is_empty() => {
+            plan_names.push(plan);
+            all_windows.extend(windows);
+        }
+        Ok(_) => {}
+        Err(e) => last_err = Some(e),
+    }
+
+    if all_windows.is_empty() {
+        match call_volcengine_openapi(&ak, &sk, "GetCodingPlanUsage")
+            .and_then(|raw| parse_volcengine_coding_plan_json(&raw))
+        {
+            Ok((plan, windows)) if !windows.is_empty() => {
+                plan_names.push(plan);
+                all_windows.extend(windows);
+                last_err = None;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                if last_err.is_none() {
+                    last_err = Some(e);
+                }
+            }
+        }
+    }
+
+    if !all_windows.is_empty() {
+        let primary_pct = all_windows.first().map(|w| w.remaining_pct);
+        let low_alert = all_windows.iter().any(|w| w.low);
+        return ProviderQuota {
+            id: "volcengine".into(),
+            name: "火山引擎 Volcengine".into(),
+            plan: plan_names.join(" · "),
+            source: "volcengine-api".into(),
+            available: true,
+            primary_pct,
+            low_alert,
+            today_tokens: 0,
+            total_tokens: 0,
+            windows: all_windows,
+            error: None,
+        };
+    }
+
+    ProviderQuota {
+        id: "volcengine".into(),
+        name: "火山引擎 Volcengine".into(),
+        plan: "接口鉴权/响应异常".into(),
+        source: "volcengine-api".into(),
+        available: false,
+        primary_pct: None,
+        low_alert: false,
+        today_tokens: 0,
+        total_tokens: 0,
+        windows: Vec::new(),
+        error: last_err,
     }
 }
 
 // ---------------- Public Aggregator ----------------
 
-pub fn collect_snapshot(range: &str, volcengine_ak: &str, volcengine_sk: &str) -> AiQuotaSnapshot {
+pub fn collect_snapshot(
+    range: &str,
+    volcengine_ak: &str,
+    volcengine_sk: &str,
+    agy_proxy_url: Option<&str>,
+    allow_agy_remote: bool,
+) -> AiQuotaSnapshot {
     let (codex_prov, codex_stats) = collect_codex(range);
-    let ag_prov = collect_antigravity();
+    let ag_prov = collect_antigravity(agy_proxy_url, allow_agy_remote);
     let ve_prov = collect_volcengine(volcengine_ak, volcengine_sk);
 
     let total_tokens = codex_stats.total_tokens;
@@ -826,5 +1226,90 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t
             to_hex(&mac),
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn parses_volcengine_afp_usage_response() {
+        let raw = r#"{
+            "Result": {
+                "PlanType": "Agent Plan Small",
+                "AFPFiveHour": { "Quota": 1000, "Used": 20, "ResetTime": 1798620000 },
+                "AFPDaily": { "Quota": 2000, "Used": 0, "ResetTime": 1798650000 },
+                "AFPWeekly": { "Quota": 8000, "Used": 2000, "ResetTime": 1798900000 },
+                "AFPMonthly": { "Quota": 20000, "Used": 18200, "ResetTime": 1799900000 }
+            }
+        }"#;
+        let (plan, windows) = parse_volcengine_afp_usage_json(raw).unwrap();
+        assert_eq!(plan, "Agent Plan Small");
+        assert_eq!(windows.len(), 4);
+        assert_eq!(windows[0].label, "5-hour");
+        assert_eq!(windows[0].remaining_pct, 98);
+        assert!(!windows[0].low);
+        assert_eq!(windows[1].label, "Daily");
+        assert_eq!(windows[1].remaining_pct, 100);
+        assert_eq!(windows[2].label, "Weekly");
+        assert_eq!(windows[2].remaining_pct, 75);
+        assert_eq!(windows[3].label, "Monthly");
+        assert_eq!(windows[3].remaining_pct, 9);
+        assert!(windows[3].low);
+    }
+
+    #[test]
+    fn parses_volcengine_coding_plan_response() {
+        let raw = r#"{
+            "Result": {
+                "PlanName": "Coding Plan Pro",
+                "QuotaUsage": [
+                    { "Level": "session", "Percent": 12.4, "ResetTimestamp": 1798620000 },
+                    { "Level": "weekly", "Percent": 88.0, "ResetTimestamp": 1798900000 },
+                    { "Level": "monthly", "Percent": 40.0, "ResetTimestamp": 1799900000 }
+                ]
+            }
+        }"#;
+        let (plan, windows) = parse_volcengine_coding_plan_json(raw).unwrap();
+        assert_eq!(plan, "Coding Plan Pro");
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].label, "5-hour");
+        assert_eq!(windows[0].remaining_pct, 88);
+        assert_eq!(windows[1].label, "Weekly");
+        assert_eq!(windows[1].remaining_pct, 12);
+        assert!(windows[1].low);
+        assert_eq!(windows[2].label, "Monthly");
+        assert_eq!(windows[2].remaining_pct, 60);
+    }
+
+    #[test]
+    fn parses_arkcli_plan_json_response() {
+        let raw = r#"{
+            "viewer": { "auth_method": "sso", "account_id": "2100000001" },
+            "items": [
+                {
+                    "product": "agent-plan",
+                    "subscribed": true,
+                    "tier": "Agent Plan Small",
+                    "periods": [
+                        { "label": "5h", "total": 1000, "used": 250, "reset_at": "2026-12-30T12:00:00Z" },
+                        { "label": "daily", "percent": 0, "total": 5000, "reset_at": "2026-12-31T00:00:00Z" }
+                    ]
+                },
+                {
+                    "product": "coding-plan",
+                    "subscribed": true,
+                    "tier": "Coding Plan Lite",
+                    "periods": [
+                        { "label": "weekly", "percent": 35.0, "reset_at": "2027-01-05T00:00:00Z" }
+                    ]
+                }
+            ]
+        }"#;
+        let (plan, windows) = parse_arkcli_plan_json(raw).unwrap();
+        assert_eq!(plan, "Agent Plan Small · Coding Plan Lite");
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].label, "5-hour");
+        assert_eq!(windows[0].remaining_pct, 75);
+        assert_eq!(windows[1].label, "Daily");
+        assert_eq!(windows[1].remaining_pct, 100);
+        assert_eq!(windows[2].label, "Weekly");
+        assert_eq!(windows[2].remaining_pct, 65);
     }
 }
